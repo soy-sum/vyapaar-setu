@@ -1,0 +1,87 @@
+export type Grade = "E6013" | "E7018";
+
+export interface CatalogueItem {
+  id: string;
+  grade: Grade;
+  sizeMm: number;
+  boxKg: number;
+  /** List prices in INR. Per-kg is a separate list price, not box price / box weight. */
+  pricePerBox: number;
+  pricePerKg: number;
+  /** Seller-only. Never show or speak this to the buyer. */
+  floorPerBox: number;
+  aliases: string[];
+}
+
+const GRADE_ALIASES: Record<Grade, string[]> = {
+  E6013: [
+    "E6013", "6013", "E 6013", "sixty thirteen", "six zero one three",
+    "saath sau terah", "saath terah", "साठ सौ तेरह", "साठ तेरह",
+    "arubathu pathimoonru", "அறுபது பதிமூன்று", "ஆறு பூஜ்யம் ஒன்று மூன்று",
+  ],
+  E7018: [
+    "E7018", "7018", "E 7018", "seventy eighteen", "seven zero one eight", "low hydrogen",
+    "sattar sau atharah", "sattar atharah", "सत्तर सौ अठारह", "सत्तर अठारह",
+    "ezhubathu pathinettu", "எழுபது பதினெட்டு", "ஏழு பூஜ்யம் ஒன்று எட்டு",
+  ],
+};
+
+const SIZE_ALIASES: Record<string, string[]> = {
+  "2.5": [
+    "2.5", "2.5 mm", "two point five", "dhai", "dhai mm", "do point paanch",
+    "ढाई", "दो पॉइंट पाँच",
+    "irandarai", "இரண்டரை", "இரண்டு புள்ளி ஐந்து",
+  ],
+  "3.15": [
+    "3.15", "3.15 mm", "three point one five", "teen point ek paanch",
+    "teen point pandrah", "तीन पॉइंट एक पाँच", "तीन पॉइंट पंद्रह",
+    "moonru pulli onru ainthu", "மூன்று புள்ளி ஒன்று ஐந்து",
+  ],
+};
+
+function item(
+  grade: Grade,
+  sizeMm: number,
+  pricePerBox: number,
+  pricePerKg: number,
+  floorPerBox: number,
+): CatalogueItem {
+  return {
+    id: `${grade}-${sizeMm}`,
+    grade,
+    sizeMm,
+    boxKg: 20,
+    pricePerBox,
+    pricePerKg,
+    floorPerBox,
+    aliases: [...GRADE_ALIASES[grade], ...SIZE_ALIASES[String(sizeMm)]],
+  };
+}
+
+export const CATALOGUE: CatalogueItem[] = [
+  item("E6013", 2.5, 1500, 78, 1420),
+  item("E6013", 3.15, 1450, 75, 1400),
+  item("E7018", 3.15, 2400, 125, 2280),
+];
+
+function includesAlias(text: string, aliases: string[]): boolean {
+  return aliases.some((alias) => {
+    const escaped = alias.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // Word edges that also work for Indic scripts, where \b does not.
+    return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escaped}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(text);
+  });
+}
+
+/** Returns every item that fits what was said. More than one result means "ask which". */
+export function findCatalogueItems(spoken: string): CatalogueItem[] {
+  // "3.15mm" -> "3.15 mm", so units stuck to a number still match.
+  const text = spoken.normalize("NFC").toLowerCase().replace(/(\d)(?=\p{L})/gu, "$1 ");
+  const grades = (Object.keys(GRADE_ALIASES) as Grade[]).filter((g) => includesAlias(text, GRADE_ALIASES[g]));
+  const sizes = Object.keys(SIZE_ALIASES).filter((s) => includesAlias(text, SIZE_ALIASES[s]));
+  if (grades.length === 0 && sizes.length === 0) return [];
+  return CATALOGUE.filter(
+    (entry) =>
+      (grades.length === 0 || grades.includes(entry.grade)) &&
+      (sizes.length === 0 || sizes.includes(String(entry.sizeMm))),
+  );
+}

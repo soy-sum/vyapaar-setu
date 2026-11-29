@@ -1,0 +1,44 @@
+# Vyapaar Setu
+
+**Never commit keys. The app must start without keys.**
+
+## Product
+A voice-first web app for cross-language B2B sales calls (Scaler x Wispr "India Runs on Voice" hackathon, Round 2; due 30 Nov 2026, 11:59 pm IST). An MSME electrode manufacturer in Ludhiana (speaks Hindi) negotiates with a new distributor in Tamil Nadu (speaks Tamil). Each speaks their own language. The app:
+- interprets every turn by voice;
+- fills a live deal card: product, size, quantity, unit, price, credit days, freight, delivery;
+- catches ambiguities ("per box or per kg?");
+- privately warns the seller when an offer is below his floor price (never reveal the floor to the buyer);
+- reads final terms back to both sides in their own languages;
+- produces a bilingual quotation in a mock WhatsApp screen.
+
+Prototype format: one screen split in two (seller left, buyer right), a push-to-talk button per side. No real phone calls.
+
+## Hard submission rules (must never break)
+1. Public GitHub repo; starts with ONE command: `docker compose up`.
+2. Served on port 3000 (`ports: - "3000:3000"`), showing our main screen, not a default page.
+3. Starts and shows its main screen with no API keys and no `.env` file. Features needing keys show a clear "API key not set" message and never crash.
+4. `.env.example` has placeholder values only. Never commit real keys. `.env` stays in `.gitignore`.
+5. All code written during the hackathon (300+ lines of our own). No large starter templates.
+
+## Stack
+Next.js (App Router), TypeScript, Tailwind CSS, Node 20. Multi-stage Dockerfile and docker-compose.yml. Noto Sans, Devanagari and Tamil bundled with @fontsource. No database: deal state lives in the browser session.
+
+## Key handling
+- Server env keys first, then `x-*` request headers (Settings panel, stored in localStorage), else `{ error: "KEY_NOT_SET" }`. See `lib/server/keys.ts`.
+- LLM provider, key and model resolve together from one source.
+- Keys never reach logs, responses or the client bundle. Client code sends them only to our own API routes.
+- Values starting with `your_` count as not set.
+- Each live turn sends `x-session-id` and `x-turn-id`. Limit: `MAX_TURNS_PER_SESSION` (default 40).
+
+## Folder map
+- `app/` page, layout, styles; `app/api/` has `health`, `stt`, `translate-extract`, `tts`
+- `components/` UI. FloorNudge, ReadBack and WhatsAppMock are placeholders; TalkButton and Captions are partial
+- `lib/providers/` `SpeechToText`, `Translator`, `TextToSpeech`, `DealExtractor` interfaces; Sarvam and LLM stubs; `index.ts` is the only place that picks a provider
+- `lib/deal/` deal card types and state
+- `lib/catalogue.ts` products, prices, floors, aliases
+- `lib/sample-deal/` keyless guided replay (later)
+- `lib/server/` server-only key resolution, turn limit, responses
+- `lib/languages.ts` supported languages; `lib/headers.ts`, `lib/client-settings.ts` bring-your-own-key plumbing
+
+## Check before every commit (commit only if it passes)
+`npm run build`, then with no `.env`: `docker compose up --build` and open http://localhost:3000.

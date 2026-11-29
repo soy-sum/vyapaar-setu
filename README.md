@@ -1,0 +1,50 @@
+# Vyapaar Setu
+
+A voice-first web app for cross-language B2B sales calls, built for the Scaler x Wispr "India Runs on Voice" hackathon.
+
+An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Tamil Nadu speaks Tamil. Vyapaar Setu will interpret each turn, fill a live deal card, catch ambiguities, privately warn the seller about offers below the floor price, read the final terms back to both sides, and produce a bilingual quotation.
+
+**Live link:** _coming soon_
+
+**Status:** project foundation. Voice, extraction, read-back, quotation and the sample deal are not built yet.
+
+## Run it
+
+With Docker running:
+
+```
+docker compose up
+```
+
+Open http://localhost:3000. No API keys and no `.env` file are needed. After changing code or pulling updates, use `docker compose up --build`.
+
+## What works without keys
+
+- The split call screen, language pickers, empty deal card and Settings.
+- `GET /api/health`, which reports which keys are present (true/false only).
+- Voice routes return `{ "error": "KEY_NOT_SET" }` instead of crashing.
+
+## Add keys
+
+**In the app:** open Settings and paste your keys. They stay in your browser's localStorage and are sent only to this app's own API routes.
+
+**On the server:** copy `.env.example` to `.env`, fill it in, and restart with `docker compose up`.
+
+| Variable | Purpose |
+|---|---|
+| `SARVAM_API_KEY` | Speech-to-text and text-to-speech |
+| `LLM_PROVIDER` | `openai`, `anthropic` or `gemini` |
+| `LLM_API_KEY` | Key for that provider |
+| `LLM_MODEL` | Model name for that provider |
+| `MAX_TURNS_PER_SESSION` | Live turns per browser session (default 40) |
+
+Server keys are used first. The LLM provider, key and model are always taken together from one place.
+
+## Develop
+
+```
+npm install
+npm run dev
+```
+
+Needs Node 20.9 or newer. Built with Next.js, TypeScript and Tailwind CSS. Noto Sans fonts are bundled.

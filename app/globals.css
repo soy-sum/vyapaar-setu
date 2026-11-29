@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", "Nirmala UI", "Noto Sans Telugu",
+    "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Bengali", "Noto Sans Gujarati",
+    "Noto Sans Gurmukhi", "Noto Sans Oriya", system-ui, sans-serif;
+  --color-ink: #17212e;
+  --color-muted: #566273;
+  --color-line: #d5dbe3;
+  --color-page: #eef1f5;
+  --color-seller: #23408e;
+  --color-seller-soft: #e8edfa;
+  --color-buyer: #0a6350;
+  --color-buyer-soft: #e2f2ed;
+  --color-notice: #fff1cf;
+  --color-notice-ink: #6b4700;
+}
+
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+}
+
+button:not(:disabled),
+select {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid #e39a12;
+  outline-offset: 2px;
+}
