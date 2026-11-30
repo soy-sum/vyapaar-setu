@@ -2,6 +2,8 @@
 
 **Never commit keys. The app must start without keys.**
 
+The full build spec is `docs/SPEC.md`. Build it chunk by chunk (section 13), one commit per chunk. Done: Chunk 1.
+
 ## Product
 A voice-first web app for cross-language B2B sales calls (Scaler x Wispr "India Runs on Voice" hackathon, Round 2; due 30 Nov 2026, 11:59 pm IST). An MSME electrode manufacturer in Ludhiana (speaks Hindi) negotiates with a new distributor in Tamil Nadu (speaks Tamil). Each speaks their own language. The app:
 - interprets every turn by voice;
@@ -34,11 +36,17 @@ Next.js (App Router), TypeScript, Tailwind CSS, Node 20. Multi-stage Dockerfile 
 - `app/` page, layout, styles; `app/api/` has `health`, `stt`, `translate-extract`, `tts`
 - `components/` UI. FloorNudge, ReadBack and WhatsAppMock are placeholders; TalkButton and Captions are partial
 - `lib/providers/` `SpeechToText`, `Translator`, `TextToSpeech`, `DealExtractor` interfaces; Sarvam and LLM stubs; `index.ts` is the only place that picks a provider
-- `lib/deal/` deal card types and state
+- `lib/deal/` deterministic deal engine, pure TypeScript with no APIs: `engine.ts` (rules), `state.ts`, `types.ts`, `pricing.ts` (units, floors, totals), `lines.ts` (fixed Hindi/Tamil/English wording), `extraction.ts` (makes LLM output safe), `format.ts`
 - `lib/catalogue.ts` products, prices, floors, aliases
 - `lib/sample-deal/` keyless guided replay (later)
 - `lib/server/` server-only key resolution, turn limit, responses
 - `lib/languages.ts` supported languages; `lib/headers.ts`, `lib/client-settings.ts` bring-your-own-key plumbing
 
+## Deal engine rules
+- Never guess a number, unit, product or size: unclear is asked, and the other side hears nothing until it is clear.
+- All changes go through `processTurn`, `didntCatch` or `requestClose`. They never mutate their input.
+- Floor prices appear only in actions marked `silent` and addressed to the seller.
+- Final numbers are spoken from templates in `lines.ts`, never from the LLM.
+
 ## Check before every commit (commit only if it passes)
-`npm run build`, then with no `.env`: `docker compose up --build` and open http://localhost:3000.
+`npm test` and `npm run build`, then with no `.env`: `docker compose up --build` and open http://localhost:3000.

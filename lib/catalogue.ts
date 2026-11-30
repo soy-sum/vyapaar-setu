@@ -1,5 +1,8 @@
 export type Grade = "E6013" | "E7018";
 
+export const GST_RATE = 0.18;
+const BOX_KG = 20;
+
 export interface CatalogueItem {
   id: string;
   grade: Grade;
@@ -10,6 +13,8 @@ export interface CatalogueItem {
   pricePerKg: number;
   /** Seller-only. Never show or speak this to the buyer. */
   floorPerBox: number;
+  /** Assumed to be the box floor spread over the box weight. */
+  floorPerKg: number;
   aliases: string[];
 }
 
@@ -50,10 +55,11 @@ function item(
     id: `${grade}-${sizeMm}`,
     grade,
     sizeMm,
-    boxKg: 20,
+    boxKg: BOX_KG,
     pricePerBox,
     pricePerKg,
     floorPerBox,
+    floorPerKg: floorPerBox / BOX_KG,
     aliases: [...GRADE_ALIASES[grade], ...SIZE_ALIASES[String(sizeMm)]],
   };
 }

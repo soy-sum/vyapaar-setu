@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EMPTY_SETTINGS, loadSettings, saveSettings, settingsHeaders, type ClientSettings } from "@/lib/client-settings";
-import { createEmptyDeal } from "@/lib/deal/state";
+import { createDeal } from "@/lib/deal/state";
 import type { Party } from "@/lib/deal/types";
 import { LANGUAGES, type LanguageCode } from "@/lib/languages";
 import { Captions } from "./Captions";
@@ -26,7 +26,7 @@ export function SplitCallScreen() {
   const [languages, setLanguages] = useState<Record<Party, LanguageCode>>({ seller: "hi-IN", buyer: "ta-IN" });
   const [notice, setNotice] = useState<{ party: Party; text: string } | null>(null);
   const [storageBlocked, setStorageBlocked] = useState(false);
-  const [deal] = useState(createEmptyDeal);
+  const [deal] = useState(createDeal);
   const latestCheck = useRef(0);
 
   const checkMode = useCallback(async (current: ClientSettings) => {

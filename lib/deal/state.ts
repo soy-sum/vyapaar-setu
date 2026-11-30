@@ -1,32 +1,94 @@
-import type { DealCard, DealField, DealFieldName, DealUpdate } from "./types";
+import { lineTotal } from "./pricing";
+import type {
+  DealField, DealState, FieldRef, FieldStatus, FieldValue, LineItem, MissingField, TermName,
+} from "./types";
 
-export const DEAL_FIELDS: { name: DealFieldName; label: string }[] = [
-  { name: "product", label: "Product" },
-  { name: "sizeMm", label: "Size" },
-  { name: "quantity", label: "Quantity" },
-  { name: "unit", label: "Unit" },
-  { name: "price", label: "Price" },
-  { name: "creditDays", label: "Credit days" },
-  { name: "freight", label: "Freight" },
-  { name: "delivery", label: "Delivery" },
-];
+export const TERM_NAMES: TermName[] = ["creditDays", "freightPaidBy", "deliveryDays", "gst"];
+const REQUIRED_TERMS: TermName[] = ["creditDays", "freightPaidBy", "deliveryDays"];
 
-const empty = <T>(): DealField<T> => ({ value: null, status: "empty" });
+export const emptyField = <T>(): DealField<T> => ({ value: null, status: "empty" });
 
-export function createEmptyDeal(): DealCard {
+export function createDeal(): DealState {
   return {
-    product: empty(),
-    sizeMm: empty(),
-    quantity: empty(),
-    unit: empty(),
-    price: empty(),
-    creditDays: empty(),
-    freight: empty(),
-    delivery: empty(),
+    lines: [],
+    terms: { creditDays: emptyField(), freightPaidBy: emptyField(), deliveryDays: emptyField(), gst: emptyField() },
+    history: [],
+    phase: "negotiating",
+    confirmations: { seller: false, buyer: false },
+    pending: [],
+    held: { seller: null, buyer: null },
+    closingBy: null,
+    asked: null,
+    failures: { seller: 0, buyer: 0 },
+    nextId: 1,
   };
 }
 
-// Stub: ambiguity rules, the floor check and confirmation come in a later step.
-export function applyDealUpdate(deal: DealCard, update: DealUpdate): DealCard {
-  return { ...deal, ...update };
+export const isLocked = (status: FieldStatus) => status === "awaiting_confirmation" || status === "confirmed";
+
+export const sameRef = (a: FieldRef, b: FieldRef): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+export function sameValue(a: FieldValue | null, b: FieldValue | null): boolean {
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return a === b;
+  return a.amount === b.amount && a.unit === b.unit;
+}
+
+export function getLine(state: DealState, lineId: string): LineItem {
+  const line = state.lines.find((entry) => entry.id === lineId);
+  if (!line) throw new Error(`Unknown line ${lineId}`);
+  return line;
+}
+
+export function getField(state: DealState, ref: FieldRef): DealField<FieldValue> {
+  const field = "term" in ref ? state.terms[ref.term] : getLine(state, ref.lineId)[ref.field];
+  return field as DealField<FieldValue>;
+}
+
+export function allRefs(state: DealState): FieldRef[] {
+  return [
+    ...state.lines.flatMap((line): FieldRef[] => [
+      { lineId: line.id, field: "quantity" },
+      { lineId: line.id, field: "price" },
+    ]),
+    ...TERM_NAMES.map((term): FieldRef => ({ term })),
+  ];
+}
+
+/** The last value that was clear, ignoring one that is still being questioned. */
+export function settled<T>(field: DealField<T>): DealField<T> {
+  return field.prior ? { ...field.prior } : field;
+}
+
+/** What must still be agreed before the read-back, in the order Setu asks for it. */
+export function missingFields(state: DealState): MissingField[] {
+  if (state.lines.length === 0) return [{ field: "items" }];
+  const missing: MissingField[] = [];
+  for (const line of state.lines) {
+    if (!line.product) missing.push({ lineId: line.id, field: "product" });
+    if (!line.sizeMm) missing.push({ lineId: line.id, field: "size" });
+    if (!line.quantity.value?.unit) missing.push({ lineId: line.id, field: "quantity" });
+    // A price in a unit that cannot be multiplied by the quantity is not settled either.
+    if (!line.price.value?.unit || (line.quantity.value?.unit && lineTotal(line) === null)) {
+      missing.push({ lineId: line.id, field: "price" });
+    }
+  }
+  for (const term of REQUIRED_TERMS) {
+    if (state.terms[term].value === null) missing.push({ term });
+  }
+  return missing;
+}
+
+/** Only a fully confirmed deal with nothing in dispute can become a quotation. */
+export function canApprove(state: DealState): boolean {
+  return (
+    state.phase === "confirmed" &&
+    state.pending.length === 0 &&
+    state.lines.length > 0 &&
+    allRefs(state).every((ref) => getField(state, ref).status === "confirmed")
+  );
+}
+
+/** Every settled price for a line, oldest first. */
+export function priceHistory(state: DealState, lineId: string) {
+  return state.history.filter((entry) => "lineId" in entry.ref && entry.ref.lineId === lineId && entry.ref.field === "price");
 }

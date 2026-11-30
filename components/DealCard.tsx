@@ -1,23 +1,47 @@
-import { DEAL_FIELDS } from "@/lib/deal/state";
-import type { DealCard as Deal } from "@/lib/deal/types";
+import { lineLabel, renderValue } from "@/lib/deal/lines";
+import { TERM_NAMES } from "@/lib/deal/state";
+import type { DealState, TermName } from "@/lib/deal/types";
 
-export function DealCard({ deal }: { deal: Deal }) {
-  const filled = DEAL_FIELDS.filter(({ name }) => deal[name].value !== null).length;
+const TERM_LABELS: Record<TermName, string> = {
+  creditDays: "Credit",
+  freightPaidBy: "Freight",
+  deliveryDays: "Delivery",
+  gst: "GST",
+};
+
+/** Basic view. Field statuses and price history are added with the sample deal. */
+export function DealCard({ deal }: { deal: DealState }) {
   return (
     <section aria-label="Deal card" className="rounded-xl border border-line bg-white">
-      <div className="flex items-baseline justify-between border-b border-line px-4 py-3">
-        <h3 className="font-semibold">Deal card</h3>
-        <span className="text-sm text-muted tabular-nums">
-          {filled} of {DEAL_FIELDS.length} filled
-        </span>
-      </div>
+      <h3 className="border-b border-line px-4 py-3 font-semibold">Deal card</h3>
+      {deal.lines.length === 0 ? (
+        <p className="px-4 pt-3 text-sm text-muted">Products, quantities and prices will fill in here.</p>
+      ) : (
+        <ul className="px-4 pt-2 text-sm">
+          {deal.lines.map((line) => (
+            <li key={line.id} className="flex flex-wrap justify-between gap-x-4 py-1.5">
+              <span>{lineLabel(line)}</span>
+              <span className="font-semibold tabular-nums">
+                {line.quantity.value ? renderValue({ lineId: line.id, field: "quantity" }, line.quantity.value, "en-IN") : "–"}
+                {" · "}
+                {line.price.value ? renderValue({ lineId: line.id, field: "price" }, line.price.value, "en-IN") : "–"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
       <dl className="grid grid-cols-2 gap-x-6 px-4 py-2">
-        {DEAL_FIELDS.map(({ name, label }) => (
-          <div key={name} className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
-            <dt className="text-muted">{label}</dt>
-            <dd className="font-semibold tabular-nums">{deal[name].value ?? <span aria-label="not set">–</span>}</dd>
-          </div>
-        ))}
+        {TERM_NAMES.map((term) => {
+          const { value } = deal.terms[term];
+          return (
+            <div key={term} className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
+              <dt className="text-muted">{TERM_LABELS[term]}</dt>
+              <dd className="font-semibold">
+                {value === null ? <span aria-label="not set">–</span> : renderValue({ term }, value, "en-IN")}
+              </dd>
+            </div>
+          );
+        })}
       </dl>
     </section>
   );

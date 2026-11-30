@@ -1,4 +1,4 @@
-import { createEmptyDeal } from "@/lib/deal/state";
+import { createDeal } from "@/lib/deal/state";
 import { isLanguageCode } from "@/lib/languages";
 import { createDealExtractor, createTranslator } from "@/lib/providers";
 import { badRequest, checkTurnLimit, keyNotSet, respond } from "@/lib/server/http";
@@ -25,12 +25,12 @@ export async function POST(request: Request) {
     checkTurnLimit(request.headers) ??
     respond(async () => {
       // Stub: the current deal card will come from the request once extraction is built.
-      const deal = createEmptyDeal();
+      const deal = createDeal();
       const [translation, extraction] = await Promise.all([
         createTranslator(llm).translate({ text, from, to }),
         createDealExtractor(llm).extract({ text, language: from, party, deal }),
       ]);
-      return { translated: translation.text, update: extraction.update };
+      return { ...extraction, translation: translation.text };
     })
   );
 }

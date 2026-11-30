@@ -1,5 +1,5 @@
 import type { LanguageCode } from "@/lib/languages";
-import type { DealCard, DealUpdate, Party } from "@/lib/deal/types";
+import type { DealState, Extraction, Party } from "@/lib/deal/types";
 
 export interface SpeechToText {
   transcribe(input: { audio: Blob; language: LanguageCode }): Promise<{ text: string }>;
@@ -18,8 +18,8 @@ export interface DealExtractor {
     text: string;
     language: LanguageCode;
     party: Party;
-    deal: DealCard;
-  }): Promise<{ update: DealUpdate }>;
+    deal: DealState;
+  }): Promise<Extraction>;
 }
 
 export class NotImplementedError extends Error {}

@@ -1,6 +1,6 @@
 import type { LlmProviderName } from "@/lib/llm-providers";
 import { NotImplementedError, type DealExtractor, type Translator } from "./types";
-import type { DealUpdate } from "@/lib/deal/types";
+import type { Extraction } from "@/lib/deal/types";
 
 
 export interface LlmConfig {
@@ -17,7 +17,7 @@ export class LlmProvider implements Translator, DealExtractor {
     throw new NotImplementedError(`${this.config.provider} translation`);
   }
 
-  async extract(): Promise<{ update: DealUpdate }> {
+  async extract(): Promise<Extraction> {
     throw new NotImplementedError(`${this.config.provider} deal extraction`);
   }
 }

@@ -6,7 +6,7 @@ An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Tamil Nadu 
 
 **Live link:** _coming soon_
 
-**Status:** project foundation. Voice, extraction, read-back, quotation and the sample deal are not built yet.
+**Status:** the deal engine is built and tested. The sample deal, live voice and quotation are not built yet.
 
 ## Run it
 
@@ -45,6 +45,7 @@ Server keys are used first. The LLM provider, key and model are always taken tog
 ```
 npm install
 npm run dev
+npm test
 ```
 
 Needs Node 20.9 or newer. Built with Next.js, TypeScript and Tailwind CSS. Noto Sans fonts are bundled.
