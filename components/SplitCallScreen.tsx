@@ -12,7 +12,7 @@ import type { Party } from "@/lib/deal/types";
 import { getLanguage, LANGUAGES, type LanguageCode } from "@/lib/languages";
 import { PEOPLE } from "@/lib/people";
 import { SAMPLE_LANGUAGES } from "@/lib/sample-deal/script";
-import { SAMPLE_VOICE } from "@/lib/sample-deal/voice";
+import { loadGreetings, loadSample, SAMPLE_VOICE } from "@/lib/sample-deal/voice";
 import { useSampleDeal } from "@/lib/sample-deal/useSampleDeal";
 import { Captions } from "./Captions";
 import { DealCard } from "./DealCard";
@@ -83,6 +83,9 @@ export function SplitCallScreen() {
     void checkMode(saved);
   }, [checkMode]);
 
+  // Runs after the start screen is up, so it never delays it.
+  useEffect(loadGreetings, []);
+
   // New terms always come back to the final-terms screen.
   useEffect(() => {
     if (!call.readBack) setConversation(false);
@@ -108,6 +111,7 @@ export function SplitCallScreen() {
   function startSample() {
     beginScreen();
     live.end();
+    loadSample();
     setSampleOn(true);
     sample.start();
   }
