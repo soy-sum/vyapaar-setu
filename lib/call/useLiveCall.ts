@@ -15,7 +15,7 @@ import { LiveVoice } from "./live-voice";
 import { isSilent } from "./loudness";
 import { MicError, MIN_RECORDING_MS, Recorder, type MicProblem, type Recording } from "./recorder";
 import { speak as browserSpeak } from "./speech";
-import type { Call } from "./useCall";
+import type { Call, TurnDetails } from "./useCall";
 
 /** A turn that could not be finished. Kept so the same recording can be sent again. */
 interface FailedTurn {
@@ -244,14 +244,14 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
     if (current.current?.party === party) current.current.finish();
   }
 
-  async function present(result: EngineResult, party: Party, original: string, signal: AbortSignal) {
+  async function present(result: EngineResult, party: Party, original: string, signal: AbortSignal, details?: TurnDetails) {
     for (const side of ["seller", "buyer"] as const) {
       const asked = result.actions.findLast((action) => action.to === side && !("silent" in action) && /^ask_|^read_back|^didnt_catch/.test(action.type));
       // A repeat request leaves the earlier question open.
       if (asked && asked.type !== "didnt_catch") lastQuestion.current[side] = asked;
       else if (side === party && !asked) lastQuestion.current[side] = null;
     }
-    await call.present(result, party, original, signal);
+    await call.present(result, party, original, signal, details);
   }
 
   function retry() {
@@ -281,7 +281,8 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
         if (signal.aborted) return;
         updateTiming(id, { note: "too short or silent" });
         const result = didntCatch(call.getDeal(), party);
-        await present(result, party, "", signal);
+        const length = `${(durationMs / 1000).toFixed(1)} s`;
+        await present(result, party, "", signal, { reason: `${length}, ${durationMs < MIN_RECORDING_MS ? "too short" : "too quiet"}` });
         const repeated = result.state.failures[party] >= 2;
         if (!signal.aborted && !repeated) call.setHint({ party, text: "Hold the button while you speak" });
         return;
@@ -297,7 +298,7 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
         if (signal.aborted) return;
         if (!text) {
           updateTiming(id, { note: "nothing heard" });
-          await present(didntCatch(call.getDeal(), party), party, "", signal);
+          await present(didntCatch(call.getDeal(), party), party, "", signal, { reason: "no words heard" });
           return;
         }
         turn.text = text;
@@ -334,7 +335,7 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
       }
 
       const result = processTurn(call.getDeal(), { id, party, at: Date.now(), extraction });
-      await present(result, party, text, signal);
+      await present(result, party, text, signal, { extraction });
     } catch (error) {
       if (!signal.aborted) await fail(turn, error, signal);
     } finally {
@@ -374,6 +375,7 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
     micProblem,
     closeMicHelp: () => setMicProblem(null),
     limitReached,
+    micStream: () => recorder.current?.mediaStream ?? null,
     beginRecording,
     endRecording,
   };

@@ -28,6 +28,11 @@ export class Recorder {
   private active: MediaRecorder | null = null;
   private closed = false;
 
+  /** For the level meter. */
+  get mediaStream() {
+    return this.stream;
+  }
+
   get ready() {
     return this.stream?.getAudioTracks().some((track) => track.readyState === "live") ?? false;
   }

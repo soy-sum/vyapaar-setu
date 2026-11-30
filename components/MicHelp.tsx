@@ -47,19 +47,19 @@ export function MicHelp({ problem, onRetry, onSample, onClose }: Props) {
       ref={dialog}
       onClose={onClose}
       aria-labelledby="mic-title"
-      className="m-auto w-[min(30rem,calc(100vw-2rem))] rounded-2xl p-6 text-ink backdrop:bg-ink/50"
+      className="m-auto w-[min(30rem,calc(100vw-2rem))] rounded-2xl bg-surface p-6 text-ink backdrop:bg-ink/50"
     >
-      <h2 id="mic-title" className="text-xl font-semibold">{title}</h2>
+      <h2 id="mic-title" className="font-display text-xl font-bold">{title}</h2>
       <ol className="mt-3 list-decimal space-y-1 pl-5">
         {steps.map((step) => (
           <li key={step}>{step}</li>
         ))}
       </ol>
       <div className="mt-5 flex flex-wrap justify-end gap-2">
-        <button type="button" onClick={() => dialog.current?.close()} className="rounded-lg px-4 py-2 text-muted underline">Close</button>
-        <button type="button" onClick={onSample} className="rounded-lg border border-line px-4 py-2 font-semibold">Try the sample deal</button>
+        <button type="button" onClick={() => dialog.current?.close()} className="rounded-[10px] px-4 py-2 text-muted underline">Close</button>
+        <button type="button" onClick={onSample} className="rounded-[10px] border border-line min-h-11 px-4 py-2 font-semibold">Try the sample deal</button>
         {problem !== "unsupported" && (
-          <button type="button" onClick={onRetry} className="rounded-lg bg-seller px-4 py-2 font-semibold text-white">Try again</button>
+          <button type="button" onClick={onRetry} className="rounded-[10px] bg-seller hover:bg-seller-hover min-h-11 px-4 py-2 font-semibold text-white">Try again</button>
         )}
       </div>
     </dialog>

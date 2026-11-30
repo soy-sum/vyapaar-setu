@@ -23,7 +23,7 @@ Prototype format: one screen split in two (seller left, buyer right), a push-to-
 5. All code written during the hackathon (300+ lines of our own). No large starter templates.
 
 ## Stack
-Next.js (App Router), TypeScript, Tailwind CSS, Node 20. Multi-stage Dockerfile and docker-compose.yml. Noto Sans, Devanagari, Bengali, Gurmukhi and Kannada bundled with @fontsource. No database: deal state lives in the browser session.
+Next.js (App Router), TypeScript, Tailwind CSS, Node 20. Multi-stage Dockerfile and docker-compose.yml. Inter, Space Grotesk and Noto Sans Devanagari, Bengali, Gurmukhi and Kannada bundled with @fontsource. Look and feel follows `docs/design-tokens.md`: identity colours are never used for status. No database: deal state lives in the browser session.
 
 ## Speech-to-text
 Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; never use a deprecated model.
@@ -37,7 +37,7 @@ Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; n
 
 ## Folder map
 - `app/` page, layout, styles; `app/api/` has `health`, `stt`, `translate-extract`, `tts`
-- `components/` UI, one file per part of the screen
+- `components/` UI: `SplitCallScreen.tsx` picks the screen (Start, call, ReadBackScreen, QuotationScreen); one file per part
 - `lib/providers/` `SpeechToText`, `Translator`, `TextToSpeech`, `DealExtractor` interfaces; `sarvam.ts`, `llm.ts` (Gemini, OpenAI, Anthropic), `interpret-prompt.ts`, `http.ts` (timeouts, retries, safe errors); `index.ts` is the only place that picks a provider
 - `lib/deal/` deterministic deal engine, pure TypeScript with no APIs: `engine.ts` (rules), `state.ts`, `types.ts`, `pricing.ts` (units, floors, totals), `lines.ts` (puts actions into words), `quotation.ts`, `extraction.ts` (makes LLM output safe), `format.ts`
 - `lib/i18n/` `setu-lines.ts` (every Setu line in 6 languages) and `labels.ts` (screen labels). Hindi and Bengali must match `docs/SPEC.md`; Punjabi, Marathi and Kannada need native-speaker review

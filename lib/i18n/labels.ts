@@ -27,6 +27,17 @@ const en = {
   approve: "Approve and send quotation",
   privateNote: "Only you can see this",
   numbersCorrected: "Numbers corrected",
+  names: { seller: "Rakesh", buyer: "Subhash" },
+  hold: "Hold to talk",
+  sayAgain: "Say it again",
+  turnOf: "{name}'s turn · please wait",
+  listening: "Listening · release to send",
+  understanding: "Understanding…",
+  setuSpeaking: "Setu is speaking",
+  holdHint: "Hold the button while you speak",
+  checking: "Setu is checking a detail, please wait",
+  soFar: "So far",
+  you: "You",
 };
 
 export type Labels = typeof en;
@@ -55,6 +66,17 @@ const hi: Labels = {
   approve: "मंज़ूर करें और कोटेशन भेजें",
   privateNote: "सिर्फ़ आपको दिख रहा है",
   numbersCorrected: "संख्या ठीक की गई",
+  names: { seller: "राकेश", buyer: "सुभाष" },
+  hold: "बोलने के लिए दबाकर रखें",
+  sayAgain: "फिर से बोलिए",
+  turnOf: "{name} की बारी · रुकिए",
+  listening: "सुन रहे हैं · छोड़कर भेजें",
+  understanding: "समझ रहे हैं…",
+  setuSpeaking: "सेतु बोल रहा है",
+  holdHint: "बोलते समय बटन दबाए रखें",
+  checking: "सेतु एक बात साफ़ कर रहा है, रुकिए",
+  soFar: "अब तक",
+  you: "आप",
 };
 
 const bn: Labels = {
@@ -81,6 +103,17 @@ const bn: Labels = {
   approve: "অনুমোদন করে কোটেশন পাঠান",
   privateNote: "শুধু আপনি দেখতে পাচ্ছেন",
   numbersCorrected: "সংখ্যা ঠিক করা হয়েছে",
+  names: { seller: "রাকেশ", buyer: "সুভাষ" },
+  hold: "বলার জন্য চেপে ধরুন",
+  sayAgain: "আবার বলুন",
+  turnOf: "{name}-এর পালা · অপেক্ষা করুন",
+  listening: "শুনছি · ছেড়ে দিলে যাবে",
+  understanding: "বুঝছি…",
+  setuSpeaking: "সেতু বলছে",
+  holdHint: "কথা বলার সময় বোতাম চেপে ধরুন",
+  checking: "সেতু একটা বিষয় পরিষ্কার করছে, অপেক্ষা করুন",
+  soFar: "এখন পর্যন্ত",
+  you: "আপনি",
 };
 
 const pa: Labels = {
@@ -107,6 +140,17 @@ const pa: Labels = {
   approve: "ਮਨਜ਼ੂਰ ਕਰੋ ਅਤੇ ਕੋਟੇਸ਼ਨ ਭੇਜੋ",
   privateNote: "ਸਿਰਫ਼ ਤੁਹਾਨੂੰ ਦਿਸ ਰਿਹਾ ਹੈ",
   numbersCorrected: "ਅੰਕ ਠੀਕ ਕੀਤੇ ਗਏ",
+  names: { seller: "ਰਾਕੇਸ਼", buyer: "ਸੁਭਾਸ਼" },
+  hold: "ਬੋਲਣ ਲਈ ਦਬਾ ਕੇ ਰੱਖੋ",
+  sayAgain: "ਫਿਰ ਬੋਲੋ",
+  turnOf: "{name} ਦੀ ਵਾਰੀ · ਰੁਕੋ",
+  listening: "ਸੁਣ ਰਹੇ ਹਾਂ · ਛੱਡ ਕੇ ਭੇਜੋ",
+  understanding: "ਸਮਝ ਰਹੇ ਹਾਂ…",
+  setuSpeaking: "ਸੇਤੂ ਬੋਲ ਰਿਹਾ ਹੈ",
+  holdHint: "ਬੋਲਦੇ ਸਮੇਂ ਬਟਨ ਦਬਾ ਕੇ ਰੱਖੋ",
+  checking: "ਸੇਤੂ ਇੱਕ ਗੱਲ ਸਾਫ਼ ਕਰ ਰਿਹਾ ਹੈ, ਰੁਕੋ",
+  soFar: "ਹੁਣ ਤੱਕ",
+  you: "ਤੁਸੀਂ",
 };
 
 const mr: Labels = {
@@ -133,6 +177,17 @@ const mr: Labels = {
   approve: "मंजूर करा आणि कोटेशन पाठवा",
   privateNote: "फक्त तुम्हालाच दिसत आहे",
   numbersCorrected: "आकडे दुरुस्त केले",
+  names: { seller: "राकेश", buyer: "सुभाष" },
+  hold: "बोलण्यासाठी दाबून ठेवा",
+  sayAgain: "पुन्हा बोला",
+  turnOf: "{name} यांची पाळी · थांबा",
+  listening: "ऐकत आहे · सोडून पाठवा",
+  understanding: "समजून घेत आहे…",
+  setuSpeaking: "सेतू बोलत आहे",
+  holdHint: "बोलताना बटण दाबून ठेवा",
+  checking: "सेतू एक मुद्दा स्पष्ट करत आहे, थांबा",
+  soFar: "आतापर्यंत",
+  you: "तुम्ही",
 };
 
 const kn: Labels = {
@@ -159,6 +214,17 @@ const kn: Labels = {
   approve: "ಅನುಮೋದಿಸಿ ಕೊಟೇಶನ್ ಕಳುಹಿಸಿ",
   privateNote: "ನಿಮಗೆ ಮಾತ್ರ ಕಾಣುತ್ತದೆ",
   numbersCorrected: "ಸಂಖ್ಯೆ ಸರಿಪಡಿಸಲಾಗಿದೆ",
+  names: { seller: "ರಾಕೇಶ್", buyer: "ಸುಭಾಷ್" },
+  hold: "ಮಾತನಾಡಲು ಒತ್ತಿ ಹಿಡಿಯಿರಿ",
+  sayAgain: "ಮತ್ತೆ ಹೇಳಿ",
+  turnOf: "{name} ಸರದಿ · ಕಾಯಿರಿ",
+  listening: "ಕೇಳುತ್ತಿದೆ · ಬಿಟ್ಟು ಕಳುಹಿಸಿ",
+  understanding: "ಅರ್ಥಮಾಡಿಕೊಳ್ಳುತ್ತಿದೆ…",
+  setuSpeaking: "ಸೇತು ಮಾತನಾಡುತ್ತಿದೆ",
+  holdHint: "ಮಾತನಾಡುವಾಗ ಬಟನ್ ಒತ್ತಿ ಹಿಡಿಯಿರಿ",
+  checking: "ಸೇತು ಒಂದು ವಿಷಯ ಸ್ಪಷ್ಟಪಡಿಸುತ್ತಿದೆ, ಕಾಯಿರಿ",
+  soFar: "ಇಲ್ಲಿಯವರೆಗೆ",
+  you: "ನೀವು",
 };
 
 export const LABELS: Record<LanguageCode, Labels> = {

@@ -70,7 +70,6 @@ export function useSampleDeal(call: Call) {
     call.setStatus({ kind: "listening", party });
 
     if (step.kind === "unclear") {
-      call.caption(party, "own", "· · ·", step.lang);
       await pause(1200, signal);
     } else {
       call.caption(party, "own", step.spokenText, step.lang);
@@ -89,7 +88,7 @@ export function useSampleDeal(call: Call) {
         step.kind === "unclear"
           ? didntCatch(call.getDeal(), party)
           : processTurn(call.getDeal(), { id: step.id, party, at: Date.now(), extraction: step.extraction });
-      await call.present(result, party, step.spokenText, signal);
+      await call.present(result, party, step.spokenText, signal, step.kind === "unclear" ? { reason: "0.4 s, too quiet" } : { extraction: step.extraction });
       if (signal.aborted) return;
     }
     setIndex(index + 1);

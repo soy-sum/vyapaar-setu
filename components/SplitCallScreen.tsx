@@ -3,33 +3,35 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EMPTY_SETTINGS, loadSettings, saveSettings, settingsHeaders, type ClientSettings } from "@/lib/client-settings";
 import { skipSpeech, speak } from "@/lib/call/speech";
-import { useLiveCall, useLiveVoice } from "@/lib/call/useLiveCall";
 import { useCall } from "@/lib/call/useCall";
-import { canApprove } from "@/lib/deal/state";
+import { useLiveCall, useLiveVoice } from "@/lib/call/useLiveCall";
+import { useTalkKeys } from "@/lib/call/useTalkKeys";
 import { buildQuotation, type Quotation } from "@/lib/deal/quotation";
+import { canApprove } from "@/lib/deal/state";
 import type { Party } from "@/lib/deal/types";
-import { TALK_KEYS, useTalkKeys } from "@/lib/call/useTalkKeys";
-import { NEEDS_NATIVE_REVIEW } from "@/lib/i18n/setu-lines";
 import { getLanguage, LANGUAGES, type LanguageCode } from "@/lib/languages";
+import { PEOPLE } from "@/lib/people";
 import { SAMPLE_LANGUAGES } from "@/lib/sample-deal/script";
 import { useSampleDeal } from "@/lib/sample-deal/useSampleDeal";
 import { Captions } from "./Captions";
-import { DebugPanel } from "./DebugPanel";
 import { DealCard } from "./DealCard";
+import { DebugPanel } from "./DebugPanel";
 import { FloorNudge } from "./FloorNudge";
-import { KeyBanner, type Mode } from "./KeyBanner";
+import { Avatar, Chip, SECONDARY } from "./Icons";
 import { MicHelp } from "./MicHelp";
-import { ApproveButton, ReadBack } from "./ReadBack";
+import { QuotationScreen } from "./QuotationScreen";
+import { ReadBackScreen } from "./ReadBackScreen";
 import { SettingsPanel } from "./SettingsPanel";
+import { SetuBridge } from "./SetuBridge";
+import { SoFarCard } from "./SoFarCard";
+import { StartScreen } from "./StartScreen";
 import { StatusStrip } from "./StatusStrip";
 import { TalkButton, type TalkState } from "./TalkButton";
 import { Toast, type ToastAction } from "./Toast";
-import { WhatsAppMock } from "./WhatsAppMock";
+import { CallTimer, TopBar } from "./TopBar";
+import { TranscriptDialog } from "./TranscriptDialog";
 
-const SIDES: { party: Party; title: string; place: string }[] = [
-  { party: "seller", title: "Seller", place: "Electrode maker, Ludhiana" },
-  { party: "buyer", title: "Buyer", place: "Distributor, Kolkata" },
-];
+type Mode = "checking" | "live" | "no_key" | "offline";
 
 const BROWSER_VOICE = { speak };
 
@@ -39,9 +41,14 @@ export function SplitCallScreen() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chosen, setChosen] = useState<Record<Party, LanguageCode>>({ seller: "hi-IN", buyer: "bn-IN" });
   const [sampleOn, setSampleOn] = useState(false);
-  const [notice, setNotice] = useState<{ party: Party; text: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [storageBlocked, setStorageBlocked] = useState(false);
-  const [quotation, setQuotation] = useState<Quotation | null>(null);
+  const [quotation, setQuotation] = useState<{ data: Quotation; sentAt: number } | null>(null);
+  const [startedAt, setStartedAt] = useState(0);
+  const [showTranscript, setShowTranscript] = useState(false);
+  const [timingOpen, setTimingOpen] = useState(false);
+  /** The person chose to look at the conversation instead of the final terms. */
+  const [conversation, setConversation] = useState(false);
   const languages = sampleOn ? SAMPLE_LANGUAGES : chosen;
   const liveVoice = useLiveVoice(settings);
   const call = useCall(languages, sampleOn ? BROWSER_VOICE : liveVoice.voice);
@@ -77,6 +84,11 @@ export function SplitCallScreen() {
     void checkMode(saved);
   }, [checkMode]);
 
+  // New terms always come back to the final-terms screen.
+  useEffect(() => {
+    if (!call.readBack) setConversation(false);
+  }, [call.readBack]);
+
   function handleSave(next: ClientSettings) {
     if (live.inCall) live.end();
     setSettings(next);
@@ -86,53 +98,59 @@ export function SplitCallScreen() {
     void checkMode(next);
   }
 
-  function startSample() {
+  function beginScreen() {
     setNotice(null);
     setQuotation(null);
+    setConversation(false);
+    setTimingOpen(false);
+    setStartedAt(Date.now());
+  }
+
+  function startSample() {
+    beginScreen();
     live.end();
     setSampleOn(true);
     sample.start();
   }
 
-  function exitSample() {
+  function startLive() {
+    if (mode !== "live") {
+      setNotice(
+        mode === "no_key"
+          ? "Live voice needs an API key. Add it in Settings, or try the sample deal."
+          : "Not connected yet. Please wait a moment or reload.",
+      );
+      return;
+    }
+    beginScreen();
+    void live.start();
+  }
+
+  /** Back to the start screen, from either kind of call. */
+  function leave() {
     setQuotation(null);
-    setSampleOn(false);
-    sample.exit();
+    setShowTranscript(false);
+    if (sampleOn) {
+      setSampleOn(false);
+      sample.exit();
+    } else {
+      live.end();
+    }
   }
 
   function approve() {
-    setQuotation(buildQuotation(deal, call.confirmedAt ?? Date.now()));
+    setQuotation({ data: buildQuotation(deal, call.confirmedAt ?? Date.now()), sentAt: Date.now() });
   }
 
   function talkState(party: Party): TalkState {
     const { status } = call;
-    if (status.kind === "listening" && status.party === party) return "listening";
-    if (live.inCall) return live.busy || live.recording ? "waiting" : "normal";
-    if (!sampleOn) return "normal";
-    return sample.nextSide === party ? "next" : "waiting";
-  }
-
-  function talkNote(party: Party): string {
-    if (live.inCall) return { listening: "Release to send", next: "", waiting: "Waiting", normal: `Hold to talk, or hold ${TALK_KEYS[party].label}` }[talkState(party)];
-    if (!sampleOn) return mode === "live" ? "Press to start the call" : "Hold to talk";
-    return { listening: "Speaking…", next: `Press to play this side (${TALK_KEYS[party].label})`, waiting: "Waiting", normal: "" }[talkState(party)];
-  }
-
-  function handleTalk(party: Party) {
-    if (sampleOn) {
-      void sample.press(party);
-      return;
-    }
-    if (mode === "live") {
-      setNotice(null);
-      void live.start();
-      return;
-    }
-    const text =
-      mode === "no_key"
-        ? "Live voice needs an API key. Add it in Settings, or try the sample deal."
-        : "Not connected yet. Please wait a moment or reload.";
-    setNotice({ party, text });
+    if (status.kind === "listening") return status.party === party ? "recording" : "disabled";
+    if (status.kind === "understanding") return status.party === party ? "understanding" : "disabled";
+    if (status.kind === "speaking") return status.to === party ? "speaking" : "disabled";
+    if (sampleOn) return sample.nextSide === party ? "idle" : "disabled";
+    if (live.busy || live.recording) return "disabled";
+    // Setu is waiting for the other side to say it again.
+    return call.repeat && call.repeat.party !== party ? "disabled" : "idle";
   }
 
   function chooseLanguage(party: Party, language: LanguageCode) {
@@ -140,11 +158,15 @@ export function SplitCallScreen() {
     if (live.inCall) call.setHint({ party, text: `Setu now listens and speaks in ${getLanguage(language).name} here` });
   }
 
+  const inCall = sampleOn || live.inCall;
+  const showReadBack = inCall && call.readBack && deal.phase !== "negotiating" && deal.pending.length === 0 && !conversation;
+
   useTalkKeys({
-    enabled: (sampleOn || live.inCall) && !settingsOpen && quotation === null,
+    enabled: inCall && !settingsOpen && quotation === null,
     down: (party) => {
-      if (sampleOn) handleTalk(party);
-      else if (talkState(party) === "normal" && !(party === "seller" && canApprove(deal))) void live.beginRecording(party);
+      if (talkState(party) !== "idle") return;
+      if (sampleOn) void sample.press(party);
+      else if (!(showReadBack && canApprove(deal))) void live.beginRecording(party);
     },
     up: (party) => live.endRecording(party),
   });
@@ -163,26 +185,32 @@ export function SplitCallScreen() {
     }
   }
 
+  function startMessage(): string | null {
+    if (mode === "checking" || mode === "live") return null;
+    if (mode === "offline") return "Could not reach the app server. Reload the page, or try the sample deal.";
+    if (present.sarvam) return "Almost ready: the LLM key, provider or model is missing. Add it in Settings, or try the sample deal.";
+    if (present.llm) return "Almost ready: the Sarvam key is missing. Add it in Settings, or try the sample deal.";
+    return "No API key set: add keys in Settings or .env, or try the sample deal.";
+  }
+
   function guide(): string {
-    const { status } = call;
+    const { status, repeat } = call;
+    if (repeat) return `Waiting for ${PEOPLE[repeat.party].name} to repeat · nothing was sent`;
+    if (canApprove(deal)) return "Deal confirmed. Rakesh can approve and send the quotation.";
     if (sampleOn) {
-      if (sample.finished) return "Deal confirmed. The seller can approve and send the quotation.";
       const next = sample.nextSide;
-      if (status.kind === "agreeing") return `Waiting for both to agree. Press the ${next ?? "highlighted"} button, or Start.`;
-      return next ? `Press the ${next}'s talk button to continue.` : "Ready";
+      if (status.kind === "agreeing") return `Waiting for both to agree. Press ${next ? `${PEOPLE[next].name}'s` : "the"} talk button, or Start.`;
+      return next ? `Press ${PEOPLE[next].name}'s talk button to continue` : "Ready";
     }
-    if (!live.inCall) return mode === "live" ? "Ready. Start the call when both sides are here." : "Ready";
     if (status.kind === "agreeing") {
-      const waiting = (["seller", "buyer"] as const).filter((party) => !live.agreed[party]);
-      return `Waiting for a yes from the ${waiting.join(" and the ")}. Hold to say it, or tap Start.`;
+      const waiting = (["seller", "buyer"] as const).filter((party) => !live.agreed[party]).map((party) => PEOPLE[party].name);
+      return `Waiting for a yes from ${waiting.join(" and ")}. Hold to say it, or Start.`;
     }
-    if (canApprove(deal)) return "Deal confirmed. The seller can approve and send the quotation.";
-    if (deal.phase === "awaiting_confirmation") return "Both sides: say yes or no to the final terms.";
-    return "Hold a talk button and speak.";
+    if (deal.phase === "awaiting_confirmation") return "Both sides: say yes or no to the final terms";
+    return "Hold a talk button and speak";
   }
 
   function stripActions() {
-    const speaking = call.status.kind === "speaking";
     const skip = { label: "Skip this line", onClick: skipSpeech };
     if (sampleOn) {
       return [
@@ -190,142 +218,210 @@ export function SplitCallScreen() {
         ...(sample.busy ? [skip] : []),
       ];
     }
-    if (!live.inCall) return mode === "live" ? [{ label: "Start call", onClick: () => void live.start(), primary: true }] : [];
     const free = !live.busy && !live.recording;
     return [
       ...(!live.allAgreed && !live.recording ? [{ label: "Start", onClick: live.agree, primary: true }] : []),
-      ...(speaking ? [skip] : []),
+      ...(call.status.kind === "speaking" ? [skip] : []),
+      ...(free && call.repeat ? [{ label: "Continue without repeat", onClick: call.clearRepeat }] : []),
       ...(free && live.allAgreed && deal.phase === "negotiating" && deal.lines.length > 0
         ? [{ label: "Close deal", onClick: () => void live.closeDeal() }]
         : []),
-      { label: "End call", onClick: live.end },
     ];
   }
 
-  return (
-    <div className="flex min-h-dvh flex-col md:h-dvh md:min-h-[42rem]">
-      <header className="flex items-center justify-between gap-4 bg-ink px-4 py-3 text-white sm:px-6">
-        <div>
-          <h1 className="text-xl font-semibold">Vyapaar Setu</h1>
-          <p className="text-sm text-white/75">Each side speaks their own language</p>
+  const talk = (party: Party) => (
+    <TalkButton
+      party={party}
+      language={languages[party]}
+      state={talkState(party)}
+      again={call.repeat?.party === party}
+      onPress={() => void sample.press(party)}
+      hold={live.inCall ? { start: () => void live.beginRecording(party), stop: () => live.endRecording(party) } : undefined}
+      micStream={live.micStream}
+    />
+  );
+
+  function person(party: Party) {
+    const { name, city, role, initial } = PEOPLE[party];
+    return (
+      <div className="flex items-center justify-between gap-3 border-b border-line-soft pb-3">
+        <div className="flex items-center gap-3">
+          <Avatar party={party} initial={initial} />
+          <div className="leading-tight">
+            <h2 className="font-display text-lg font-semibold">{name} · {city}</h2>
+            <p className="text-[13px] text-muted">{role}</p>
+          </div>
         </div>
-        <button type="button" onClick={() => setSettingsOpen(true)} className="rounded-lg border border-white/40 px-4 py-2 text-sm font-semibold">
-          Settings
-        </button>
-      </header>
-      <KeyBanner
-        mode={mode}
-        sample={sampleOn}
-        present={present}
-        limitReached={live.limitReached}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onStartSample={startSample}
-        onExitSample={exitSample}
-      />
-      {storageBlocked && (
-        <p role="status" className="bg-notice px-4 pb-2 text-sm text-notice-ink sm:px-6">
-          This browser blocked storage, so your keys last only until you reload.
-        </p>
-      )}
-
-      <main className="grid flex-1 grid-cols-1 gap-px bg-line md:min-h-0 md:grid-cols-2">
-        {SIDES.map(({ party, title, place }) => (
-          <section
-            key={party}
-            aria-labelledby={`${party}-title`}
-            className={`flex min-w-0 flex-col gap-3 border-t-4 p-4 sm:px-6 md:min-h-0 ${
-              party === "seller" ? "border-seller bg-seller-soft" : "border-buyer bg-buyer-soft"
-            }`}
+        {sampleOn ? (
+          <span lang={languages[party]} title="The sample deal is in Hindi and Bengali" className="rounded-full border border-line bg-neutral px-3 py-1.5 text-sm">
+            {getLanguage(languages[party]).native}
+          </span>
+        ) : (
+          <select
+            aria-label={`${role} language`}
+            value={languages[party]}
+            disabled={live.busy || live.recording !== null}
+            onChange={(event) => chooseLanguage(party, event.target.value as LanguageCode)}
+            className="min-h-11 rounded-full border border-line bg-neutral px-3 text-sm disabled:text-muted"
           >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 id={`${party}-title`} className={`text-lg font-semibold ${party === "seller" ? "text-seller" : "text-buyer"}`}>
-                  {title}
-                </h2>
-                <p className="text-sm text-muted">{place}</p>
-              </div>
-              <label className="text-sm text-muted">
-                <span className="sr-only">{title} language</span>
-                <select
-                  value={languages[party]}
-                  disabled={sampleOn || live.busy || live.recording !== null}
-                  title={sampleOn ? "The sample deal is in Hindi and Bengali" : undefined}
-                  onChange={(event) => chooseLanguage(party, event.target.value as LanguageCode)}
-                  className="rounded-lg border border-line bg-white px-3 py-2 text-base text-ink disabled:opacity-70"
-                >
-                  {LANGUAGES.map(({ code, name, native }) => (
-                    <option key={code} value={code}>
-                      {name === native ? name : `${native} (${name})`}
-                    </option>
-                  ))}
-                </select>
-                {NEEDS_NATIVE_REVIEW.includes(languages[party]) && (
-                  <span className="mt-1 block text-right text-xs">Best effort: wording not yet checked</span>
-                )}
-              </label>
-            </div>
+            {LANGUAGES.map(({ code, native }) => <option key={code} value={code}>{native}</option>)}
+          </select>
+        )}
+      </div>
+    );
+  }
 
-            <Captions party={party} captions={call.captions[party]} large={call.textOnly === party} />
-            {party === "seller" && <FloorNudge deal={deal} language={languages.seller} />}
-            <ReadBack deal={deal} party={party} language={languages[party]} />
-            {party === "seller" && (
-              <div className="md:min-h-0 md:overflow-y-auto">
-                <DealCard deal={deal} language={languages.seller} />
-              </div>
-            )}
+  const hint = (party: Party) =>
+    call.hint?.party === party && !call.repeat ? <p role="status" className="text-center"><Chip tone="neutral">{call.hint.text}</Chip></p> : null;
 
-            <div className="mt-auto shrink-0 pt-1">
-              {party === "seller" && canApprove(deal) ? (
-                <ApproveButton language={languages.seller} onApprove={approve} />
-              ) : (
-                <TalkButton
-                  party={party}
-                  language={languages[party]}
-                  state={talkState(party)}
-                  note={talkNote(party)}
-                  onPress={() => handleTalk(party)}
-                  hold={live.inCall ? { start: () => void live.beginRecording(party), stop: () => live.endRecording(party) } : undefined}
-                />
-              )}
-              {(call.hint?.party === party || notice?.party === party) && (
-                <p role="status" className="mx-auto mt-2 w-fit rounded-full bg-notice px-4 py-1 text-center text-sm font-semibold text-notice-ink">
-                  {call.hint?.party === party ? call.hint.text : notice?.text}
-                </p>
-              )}
-            </div>
+  const modeChip = sampleOn ? (
+    <Chip tone="neutral">Sample deal</Chip>
+  ) : live.limitReached ? (
+    <Chip tone="neutral">Live · turn limit reached</Chip>
+  ) : (
+    <Chip tone="good"><span aria-hidden="true" className="size-2 rounded-full bg-good-edge" />Live</Chip>
+  );
+
+  const sampleLabel = sampleOn && <span className="max-md:hidden"> · Sample deal — scripted conversation, no API key needed.</span>;
+
+  let screen;
+  if (quotation) {
+    screen = (
+      <>
+        <TopBar>{modeChip}</TopBar>
+        <QuotationScreen
+          quotation={quotation.data}
+          languages={languages}
+          sentAt={quotation.sentAt}
+          onTranscript={() => setShowTranscript(true)}
+          onNewDeal={leave}
+        />
+      </>
+    );
+  } else if (!inCall) {
+    screen = (
+      <>
+        <TopBar>
+          {mode === "live" ? (
+            <Chip tone="good"><span aria-hidden="true" className="size-2 rounded-full bg-good-edge" />Live · keys set</Chip>
+          ) : mode === "offline" ? (
+            <Chip tone="bad">Server not reachable</Chip>
+          ) : mode === "no_key" ? (
+            <Chip tone="neutral">No API key set</Chip>
+          ) : (
+            <Chip tone="neutral">Checking keys…</Chip>
+          )}
+          <button type="button" onClick={() => setSettingsOpen(true)} className={SECONDARY}>Settings</button>
+        </TopBar>
+        <StartScreen
+          languages={chosen}
+          onLanguage={chooseLanguage}
+          message={storageBlocked ? "This browser blocked storage, so your keys last only until you reload." : startMessage()}
+          notice={notice}
+          onStartLive={startLive}
+          onStartSample={startSample}
+        />
+      </>
+    );
+  } else {
+    const strip = (
+      <>
+        {live.inCall && timingOpen && <DebugPanel timings={live.timings} />}
+        <StatusStrip
+          status={call.status}
+          languages={languages}
+          guide={guide()}
+          silentLanguages={call.silentLanguages}
+          actions={stripActions()}
+          timing={
+            live.inCall
+              ? {
+                  open: timingOpen,
+                  lastMs: live.timings.findLast((timing) => timing.firstAudioMs !== null)?.firstAudioMs ?? null,
+                  onToggle: () => setTimingOpen(!timingOpen),
+                }
+              : null
+          }
+        />
+      </>
+    );
+    const bar = (
+      <TopBar middle={<><CallTimer key={startedAt} startedAt={startedAt} />{sampleLabel}</>}>
+        {modeChip}
+        {sampleOn && <button type="button" onClick={startSample} className={SECONDARY}>Restart</button>}
+        <button type="button" onClick={leave} className={SECONDARY}>{sampleOn ? "Exit sample" : "End call"}</button>
+      </TopBar>
+    );
+    screen = showReadBack ? (
+      <>
+        {bar}
+        <ReadBackScreen
+          deal={deal}
+          languages={languages}
+          captions={call.captions}
+          transcript={call.transcript}
+          confirmedAt={call.confirmedAt}
+          talk={(party) => <>{talk(party)}{hint(party)}</>}
+          onApprove={approve}
+          onTranscript={() => setShowTranscript(true)}
+          onBack={() => setConversation(true)}
+        />
+        {strip}
+      </>
+    ) : (
+      <>
+        {bar}
+        <main className="grid flex-1 grid-cols-1 bg-surface lg:min-h-0 lg:grid-cols-[minmax(0,1.5fr)_minmax(17rem,1fr)_6rem_minmax(0,1.35fr)]">
+          <section aria-label="Seller" className="flex min-w-0 flex-col gap-3 p-4 lg:min-h-0 lg:px-5">
+            {person("seller")}
+            <Captions party="seller" language={languages.seller} captions={call.captions.seller} repeat={call.repeat} large={call.textOnly === "seller"} />
+            <FloorNudge deal={deal} language={languages.seller} />
+            {hint("seller")}
+            {talk("seller")}
           </section>
-        ))}
-      </main>
+          <DealCard deal={deal} />
+          <SetuBridge status={call.status} repeat={call.repeat} languages={languages} waitingFor={deal.pending[0]?.party ?? null} />
+          <section aria-label="Buyer" className="flex min-w-0 flex-col gap-3 p-4 lg:min-h-0 lg:px-5">
+            {person("buyer")}
+            <Captions party="buyer" language={languages.buyer} captions={call.captions.buyer} repeat={call.repeat} large={call.textOnly === "buyer"} />
+            <SoFarCard deal={deal} language={languages.buyer} />
+            {hint("buyer")}
+            {talk("buyer")}
+          </section>
+        </main>
+        {call.readBack && deal.phase !== "negotiating" && deal.pending.length === 0 && (
+          <div className="border-t border-line bg-surface-2 px-4 py-2 text-center">
+            <button type="button" onClick={() => setConversation(false)} className="min-h-11 font-semibold text-seller underline">See final terms</button>
+          </div>
+        )}
+        {strip}
+      </>
+    );
+  }
 
-      {live.inCall && <DebugPanel timings={live.timings} />}
-      <StatusStrip
-        status={call.status}
-        guide={guide()}
-        silentLanguages={call.silentLanguages}
-        latencyMs={live.inCall ? (live.timings.findLast((timing) => timing.firstAudioMs !== null)?.firstAudioMs ?? null) : null}
-        actions={stripActions()}
-      />
-
-      {live.problem && <Toast text={live.problem.text} actions={problemActions()} onClose={live.dismissProblem} />}
+  return (
+    <div className={`flex min-h-dvh flex-col ${inCall && !showReadBack && !quotation ? "lg:h-dvh lg:min-h-[44rem]" : ""}`}>
+      {screen}
+      {live.problem && (
+        <Toast
+          text={live.problem.text}
+          tone={live.problem.kind === "limit" ? "neutral" : "error"}
+          actions={problemActions()}
+          onClose={live.dismissProblem}
+        />
+      )}
       {live.micProblem && (
         <MicHelp
           problem={live.micProblem}
           onRetry={() => {
             live.closeMicHelp();
-            if (!live.inCall) void live.start();
+            if (!live.inCall) startLive();
           }}
           onSample={startSample}
           onClose={live.closeMicHelp}
         />
       )}
-      {quotation && (
-        <WhatsAppMock
-          quotation={quotation}
-          transcript={call.transcript}
-          languages={languages}
-          onClose={() => setQuotation(null)}
-        />
-      )}
+      {showTranscript && <TranscriptDialog entries={call.transcript} languages={languages} onClose={() => setShowTranscript(false)} />}
       {settingsOpen && (
         <SettingsPanel settings={settings} server={onServer} onSave={handleSave} onClose={() => setSettingsOpen(false)} />
       )}

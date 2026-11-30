@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { EMPTY_SETTINGS, type ClientSettings } from "@/lib/client-settings";
 import { DEFAULT_MODELS, LLM_PROVIDERS, providerFromKey, type LlmProviderName } from "@/lib/llm-providers";
 
-const FIELD = "mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 font-normal disabled:bg-page disabled:text-muted";
+const FIELD = "mt-1 w-full rounded-[10px] border border-line bg-surface px-3 py-2 font-normal disabled:bg-page disabled:text-muted";
 const HINT = "mt-1 block text-sm font-normal text-muted";
 
 interface Props {
@@ -41,7 +41,7 @@ export function SettingsPanel({ settings, server, onSave, onClose }: Props) {
       ref={dialog}
       onClose={onClose}
       aria-labelledby="settings-title"
-      className="m-auto max-h-[90dvh] w-[min(32rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl p-6 text-ink backdrop:bg-ink/50"
+      className="m-auto max-h-[90dvh] w-[min(32rem,calc(100vw-2rem))] overflow-y-auto rounded-2xl bg-surface p-6 text-ink backdrop:bg-ink/50"
     >
       <form
         className="space-y-4"
@@ -52,7 +52,7 @@ export function SettingsPanel({ settings, server, onSave, onClose }: Props) {
         }}
       >
         <div>
-          <h2 id="settings-title" className="text-xl font-semibold">Settings</h2>
+          <h2 id="settings-title" className="font-display text-xl font-bold">Settings</h2>
           <p className="mt-1 text-sm text-muted">
             Your keys stay in this browser and are sent only to this app&apos;s server, which passes them to Sarvam and your LLM provider.
           </p>
@@ -100,14 +100,14 @@ export function SettingsPanel({ settings, server, onSave, onClose }: Props) {
         )}
 
         <div className="flex flex-wrap justify-between gap-2 pt-2">
-          <button type="button" onClick={() => onSave(EMPTY_SETTINGS)} className="rounded-lg px-3 py-2 text-sm text-muted underline">
+          <button type="button" onClick={() => onSave(EMPTY_SETTINGS)} className="rounded-[10px] px-3 py-2 text-sm text-muted underline">
             Clear keys
           </button>
           <div className="flex gap-2">
-            <button type="button" onClick={() => dialog.current?.close()} className="rounded-lg border border-line px-4 py-2 font-semibold">
+            <button type="button" onClick={() => dialog.current?.close()} className="rounded-[10px] border border-line min-h-11 px-4 py-2 font-semibold">
               Cancel
             </button>
-            <button type="submit" className="rounded-lg bg-seller px-4 py-2 font-semibold text-white">
+            <button type="submit" className="rounded-[10px] bg-seller hover:bg-seller-hover min-h-11 px-4 py-2 font-semibold text-white">
               Save keys
             </button>
           </div>

@@ -53,7 +53,7 @@ You need a [Sarvam](https://www.sarvam.ai) key and an LLM key (Gemini is the one
 | `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER` | Optional (default `bulbul:v3` and its own speaker) |
 | `MAX_TURNS_PER_SESSION` | Live turns per browser session (default 40) |
 
-Then select **Start call**, allow the microphone, and have each side say yes (or select **Start**). **Hold** a talk button while you speak, or tap to start and tap to send. Space talks for the seller and Enter for the buyer. The microphone needs `localhost` or an `https://` address.
+Then select **Start live call**, allow the microphone, and have each side say yes (or select **Start**). **Hold** a talk button while you speak, or tap to start and tap to send. Space talks for the seller and Enter for the buyer. The microphone needs `localhost` or an `https://` address.
 
 ## How it works
 
@@ -84,4 +84,4 @@ npm test
 npm run sarvam:check   # with keys in .env: one real Sarvam call
 ```
 
-Needs Node 20.18.1 or newer. Built with Next.js, TypeScript and Tailwind CSS. Noto fonts are bundled, so nothing loads from the internet except the voice and LLM calls.
+Needs Node 20.18.1 or newer. Built with Next.js, TypeScript and Tailwind CSS. Fonts are bundled, so nothing loads from the internet except the voice and LLM calls.

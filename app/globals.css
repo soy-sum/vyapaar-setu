@@ -1,34 +1,83 @@
 @import "tailwindcss";
 
+/* docs/design-tokens.md. Identity colours (seller, buyer) are never used for status, and
+   status colours (attention, good, bad) are never used for identity. */
 @theme {
-  --font-sans: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Gurmukhi",
-    "Noto Sans Kannada", "Nirmala UI", system-ui, sans-serif;
-  --color-ink: #17212e;
-  --color-muted: #566273;
-  --color-line: #d5dbe3;
-  --color-page: #eef1f5;
-  --color-seller: #23408e;
-  --color-seller-soft: #e8edfa;
-  --color-buyer: #0a6350;
-  --color-buyer-soft: #e2f2ed;
-  --color-notice: #fff1cf;
-  --color-notice-ink: #6b4700;
-  --color-notice-edge: #e39a12;
-  --color-alert: #fde4e1;
-  --color-alert-ink: #a3241a;
+  --font-sans: Inter, "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Gurmukhi", "Noto Sans Kannada",
+    "Nirmala UI", sans-serif;
+  --font-display: "Space Grotesk", Inter, "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Gurmukhi",
+    "Noto Sans Kannada", "Nirmala UI", sans-serif;
+
+  --color-paper: #f6f4ef;
+  --color-surface: #ffffff;
+  --color-surface-2: #fbfaf7;
+  --color-line: #e3ded4;
+  --color-line-soft: #eeeae2;
+  --color-ink: #16202a;
+  --color-muted: #5b6570;
+  --color-faint: #8a929a;
+
+  --color-seller: #2851a3;
+  --color-seller-hover: #1d3c7a;
+  --color-seller-tint: #e6ecf8;
+  --color-seller-ring: #c9d6f0;
+  --color-buyer: #6e44aa;
+  --color-buyer-tint: #efe8f7;
+  --color-wave: #a9bef2;
+  --color-paused: #3a4552;
+
+  --color-attention: #fff4db;
+  --color-attention-edge: #e8a317;
+  --color-attention-ink: #7a4b00;
+  --color-attention-strong: #3d2600;
+  --color-good: #e7f5ec;
+  --color-good-edge: #3fa066;
+  --color-good-ink: #1e6b3a;
+  --color-bad: #fbeae8;
+  --color-bad-edge: #c8372d;
+  --color-bad-ink: #8a1f17;
+  --color-neutral: #f1efea;
+
+  --animate-pulse-twice: attention-pulse 700ms ease-in-out 2;
+  --animate-understanding: understanding 1.4s ease-in-out infinite;
+  --animate-tick: tick 300ms ease-out;
+  --animate-wave: wave 900ms ease-in-out infinite;
+}
+
+@keyframes attention-pulse {
+  50% { background-color: #ffe3a6; }
+}
+@keyframes understanding {
+  50% { opacity: 0.65; }
+}
+@keyframes tick {
+  from { opacity: 0; transform: scale(0.6); }
+}
+@keyframes wave {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
 }
 
 body {
-  background: var(--color-page);
+  background: var(--color-paper);
   color: var(--color-ink);
 }
 
-button:not(:disabled),
-select {
+button:not(:disabled):not([aria-disabled="true"]),
+select:not(:disabled) {
   cursor: pointer;
 }
 
 :focus-visible {
-  outline: 3px solid #e39a12;
+  outline: 3px solid var(--color-seller);
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }

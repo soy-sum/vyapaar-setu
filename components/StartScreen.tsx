@@ -1,0 +1,92 @@
+import type { Party } from "@/lib/deal/types";
+import { NEEDS_NATIVE_REVIEW } from "@/lib/i18n/setu-lines";
+import { LANGUAGES, type LanguageCode } from "@/lib/languages";
+import { PEOPLE } from "@/lib/people";
+import { Avatar, PRIMARY } from "./Icons";
+
+interface Props {
+  languages: Record<Party, LanguageCode>;
+  onLanguage: (party: Party, language: LanguageCode) => void;
+  /** Why live calls are not ready, if they are not. */
+  message: string | null;
+  notice: string | null;
+  onStartLive: () => void;
+  onStartSample: () => void;
+}
+
+const STEPS = [
+  ["Hold to speak", "Space for the seller, Enter for the buyer."],
+  ["Setu interprets and checks", "Asks when a unit or number is unclear. Never guesses."],
+  ["Both confirm, deal writes itself", "Quotation on WhatsApp, in each language."],
+] as const;
+
+export function StartScreen({ languages, onLanguage, message, notice, onStartLive, onStartSample }: Props) {
+  return (
+    <main className="mx-auto w-full max-w-[880px] flex-1 px-5 py-12 sm:py-16">
+      <h2 className="font-display text-[40px] leading-[1.05] font-bold tracking-tight sm:text-[56px]">
+        Two languages. One deal.<br />No middleman.
+      </h2>
+      <p className="mt-5 max-w-[60ch] text-base leading-normal text-muted">
+        A Ludhiana maker and a Kolkata distributor negotiate by voice, each in their own language. Setu interprets every turn, catches what causes disputes, and writes the quotation.
+      </p>
+
+      <div className="mt-8 flex flex-wrap gap-3">
+        <button type="button" onClick={onStartLive} className={PRIMARY}>Start live call</button>
+        <button type="button" onClick={onStartSample} className="min-h-11 rounded-[10px] border border-seller bg-surface px-5 py-2.5 font-semibold text-seller hover:bg-seller-tint">
+          Try the sample deal <span className="font-normal">· no key needed</span>
+        </button>
+      </div>
+      <div role="status" className="mt-4 max-w-[60ch] text-sm text-muted">
+        {message && <p>{message}</p>}
+        {notice && <p className="mt-2 rounded-[10px] border border-line bg-neutral px-4 py-2 font-medium text-ink">{notice}</p>}
+      </div>
+
+      <div className="mt-8 grid gap-4 sm:grid-cols-2">
+        {(["seller", "buyer"] as const).map((party) => {
+          const person = PEOPLE[party];
+          return (
+            <section key={party} className="rounded-2xl border border-line bg-surface p-5">
+              <div className="flex items-center gap-3">
+                <Avatar party={party} initial={person.initial} />
+                <div>
+                  <p className="text-[13px] text-muted">{person.role} · {party === "seller" ? "left" : "right"} side</p>
+                  <h3 className="font-display text-lg font-semibold">{person.business} · {person.city}</h3>
+                </div>
+              </div>
+              <label className="mt-4 block text-[13px] text-muted">
+                Speaks
+                <select
+                  value={languages[party]}
+                  aria-label={`${person.role} language`}
+                  onChange={(event) => onLanguage(party, event.target.value as LanguageCode)}
+                  className="mt-1 min-h-11 w-full rounded-[10px] border border-line bg-surface px-3 text-base text-ink"
+                >
+                  {LANGUAGES.map(({ code, name, native }) => (
+                    <option key={code} value={code}>{name === native ? name : `${native} · ${name}`}</option>
+                  ))}
+                </select>
+                {NEEDS_NATIVE_REVIEW.includes(languages[party]) && <span className="mt-1 block">Best effort: wording not yet checked</span>}
+              </label>
+            </section>
+          );
+        })}
+      </div>
+
+      <ol className="mt-10 grid gap-6 sm:grid-cols-3">
+        {STEPS.map(([title, text], index) => (
+          <li key={title} className="flex gap-3">
+            <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-full bg-ink text-sm font-semibold text-white">{index + 1}</span>
+            <div>
+              <h3 className="font-semibold">{title}</h3>
+              <p className="text-sm text-muted">{text}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+
+      <p className="mt-10 text-[13px] text-muted">
+        Works in {[...LANGUAGES].sort((a, b) => Number(a.code === "en-IN") - Number(b.code === "en-IN")).map(({ native }) => native).join(" · ")}
+      </p>
+    </main>
+  );
+}

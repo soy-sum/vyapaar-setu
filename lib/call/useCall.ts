@@ -3,16 +3,39 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createDeal } from "@/lib/deal/engine";
 import { renderAction } from "@/lib/deal/lines";
-import type { Action, DealState, EngineResult, Party } from "@/lib/deal/types";
+import { checkedNumbers, numbersInRefs } from "./number-check";
+import { otherParty, type Action, type DealState, type EngineResult, type Extraction, type Party } from "@/lib/deal/types";
+import { LABELS } from "@/lib/i18n/labels";
 import { SETU_LINES } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
 
 export interface Caption {
   id: number;
   /** "rejected": the interpreter's sentence, shown but never spoken. */
-  kind: "own" | "translated" | "setu" | "rejected";
+  kind: "own" | "translated" | "setu" | "rejected" | "notice";
   text: string;
   language: LanguageCode;
+  /** The speaker's own words, under a translation. */
+  original?: { text: string; language: LanguageCode };
+  /** Numbers that were compared with the transcript, ready to show. */
+  checked?: string[];
+  /** The translation was replaced by the deal card's values. */
+  corrected?: boolean;
+  /** How a Setu line is shown: a question to answer, a request to repeat, or information. */
+  tone?: "ask" | "held" | "repeat" | "info";
+}
+
+/** Setu could not make out a turn and is waiting for that side to say it again. */
+export interface Repeat {
+  party: Party;
+  reason: string;
+  moveCloser: boolean;
+}
+
+export interface TurnDetails {
+  extraction?: Extraction;
+  /** Why a turn was not caught, e.g. "0.4 s, too quiet". */
+  reason?: string;
 }
 
 /** One line of the bilingual transcript. Never contains seller-only warnings. */
@@ -50,6 +73,9 @@ interface CallView {
   /** Languages this browser has no voice for. */
   silentLanguages: LanguageCode[];
   confirmedAt: number | null;
+  repeat: Repeat | null;
+  /** The final terms have been read out, so they have their own screen. */
+  readBack: boolean;
 }
 
 const fresh = (): CallView => ({
@@ -61,6 +87,8 @@ const fresh = (): CallView => ({
   textOnly: null,
   silentLanguages: [],
   confirmedAt: null,
+  repeat: null,
+  readBack: false,
 });
 
 /**
@@ -94,7 +122,9 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
     (status: CallStatus) => {
       speakingTo.current = status.kind === "speaking" ? status.to : null;
       // A new line or a new turn: the large caption has done its job.
-      patch(status.kind === "ready" || status.kind === "agreeing" ? { status } : { status, textOnly: null });
+      if (status.kind === "ready" || status.kind === "agreeing") patch({ status });
+      // Someone is speaking again, so the request to repeat is over.
+      else patch({ status, textOnly: null, ...(status.kind === "listening" ? { repeat: null } : {}) });
     },
     [patch],
   );
@@ -105,8 +135,10 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
   }, [patch]);
   const setHint = useCallback((hint: CallView["hint"]) => patch({ hint }), [patch]);
 
-  const caption = useCallback((party: Party, kind: Caption["kind"], text: string, language: LanguageCode) => {
-    const entry: Caption = { id: nextId.current++, kind, text, language };
+  const clearRepeat = useCallback(() => patch({ repeat: null }), [patch]);
+
+  const caption = useCallback((party: Party, kind: Caption["kind"], text: string, language: LanguageCode, extra: Partial<Caption> = {}) => {
+    const entry: Caption = { ...extra, id: nextId.current++, kind, text, language };
     setView((current) => ({ ...current, captions: { ...current.captions, [party]: [...current.captions[party], entry] } }));
   }, []);
 
@@ -130,10 +162,10 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
 
   /** Says one of Setu's lines to one side. */
   const setuSays = useCallback(
-    async (party: Party, text: string, signal: AbortSignal) => {
+    async (party: Party, text: string, signal: AbortSignal, tone: Caption["tone"] = "info") => {
       if (signal.aborted) return;
       setStatus({ kind: "speaking", to: party });
-      caption(party, "setu", text, languages[party]);
+      caption(party, "setu", text, languages[party], { tone });
       await play(text, languages[party], signal);
     },
     [caption, languages, play, setStatus],
@@ -143,7 +175,7 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
     async (signal: AbortSignal) => {
       const greeting = (party: Party) => SETU_LINES[languages[party]].greeting;
       // Both sides see the AI disclosure at once, even if the spoken greeting is skipped.
-      for (const party of ["seller", "buyer"] as const) caption(party, "setu", greeting(party), languages[party]);
+      for (const party of ["seller", "buyer"] as const) caption(party, "setu", greeting(party), languages[party], { tone: "info" });
       record({ who: "setu", seller: greeting("seller"), buyer: greeting("buyer") });
       for (const party of ["seller", "buyer"] as const) voice.prepare?.(greeting(party), languages[party]);
       for (const party of ["seller", "buyer"] as const) {
@@ -158,11 +190,12 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
 
   /** Shows an engine result and plays everything it calls for, in order. */
   const present = useCallback(
-    async (result: EngineResult, speaker: Party, original: string, signal: AbortSignal) => {
+    async (result: EngineResult, speaker: Party, original: string, signal: AbortSignal, details: TurnDetails = {}) => {
       dealRef.current = result.state;
       patch({
         deal: result.state,
         hint: null,
+        ...(result.state.phase === "negotiating" ? { readBack: false } : {}),
         ...(result.actions.some((action) => action.type === "deal_confirmed") ? { confirmedAt: Date.now() } : {}),
       });
 
@@ -182,12 +215,27 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
         if (isDelivery(action)) {
           if (action.type === "deliver_corrected") caption(action.to, "rejected", action.original, languages[action.to]);
           setStatus({ kind: "speaking", to: action.to });
-          caption(action.to, "translated", text, languages[action.to]);
+          const checked =
+            action.type === "deliver"
+              ? checkedNumbers(details.extraction, original, text, languages[action.to])
+              : numbersInRefs(result.state, action.refs, languages[action.to]);
+          caption(action.to, "translated", text, languages[action.to], {
+            ...(original ? { original: { text: original, language: languages[otherParty(action.to)] } } : {}),
+            checked,
+            corrected: action.type === "deliver_corrected",
+          });
           await play(text, languages[action.to], signal);
         } else {
+          if (action.type === "didnt_catch") patch({ repeat: { party: action.to, reason: details.reason ?? "not clear", moveCloser: action.repeated } });
+          if (action.type === "read_back") patch({ readBack: true });
+          const held = result.state.held[action.to] !== null;
+          if (held && action.type.startsWith("ask_")) {
+            const other = otherParty(action.to);
+            caption(other, "notice", LABELS[languages[other]].checking, languages[other]);
+          }
           if (action.type === "didnt_catch") setHint({ party: action.to, text: action.repeated ? "Move closer to the mic" : "Didn't catch that" });
           record({ who: "setu", [action.to]: text });
-          await setuSays(action.to, text, signal);
+          await setuSays(action.to, text, signal, action.type === "didnt_catch" ? "repeat" : action.type.startsWith("ask_") ? (held ? "held" : "ask") : "info");
         }
         if (signal.aborted) return;
       }
@@ -200,7 +248,7 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
     ...view,
     getDeal: useCallback(() => dealRef.current, []),
     getSignal: useCallback(() => abort.current.signal, []),
-    stop, reset, setStatus, setHint, markTextOnly, caption, play, greet, present, record,
+    stop, reset, setStatus, setHint, markTextOnly, clearRepeat, caption, play, greet, present, record,
   };
 }
 

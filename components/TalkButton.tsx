@@ -1,48 +1,89 @@
 "use client";
 
-import { useRef, type PointerEvent } from "react";
-import { getLanguage, type LanguageCode } from "@/lib/languages";
-import type { Party } from "@/lib/deal/types";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { TALK_KEYS } from "@/lib/call/useTalkKeys";
+import { otherParty, type Party } from "@/lib/deal/types";
+import { LABELS } from "@/lib/i18n/labels";
+import { fill } from "@/lib/i18n/setu-lines";
+import type { LanguageCode } from "@/lib/languages";
+import { MicIcon, Waveform } from "./Icons";
 
-export type TalkState = "normal" | "next" | "waiting" | "listening";
+export type TalkState = "idle" | "recording" | "understanding" | "speaking" | "disabled";
 
 interface Props {
   party: Party;
   language: LanguageCode;
   state: TalkState;
-  /** Small English line under the native label. */
-  note: string;
-  /** Sample deal, or not in a call: one press. */
+  /** This side was asked to repeat. */
+  again: boolean;
+  /** Sample deal: one press. */
   onPress: () => void;
   /** Live: hold to record. A quick tap (or a key) starts, and another stops. */
   hold?: { start: () => void; stop: () => void };
+  micStream?: () => MediaStream | null;
 }
 
 /** Shorter than this is a tap, not a hold. */
 const TAP_MS = 300;
+const BARS = 7;
 
-export function TalkButton({ party, language, state, note, onPress, hold }: Props) {
-  const { talk } = getLanguage(language);
+/** Bars that follow the microphone. Without one (the sample deal) they simply move. */
+function MicLevel({ stream }: { stream: MediaStream | null }) {
+  const [level, setLevel] = useState<number | null>(null);
+  useEffect(() => {
+    if (!stream || typeof AudioContext === "undefined") return;
+    const context = new AudioContext();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 512;
+    const source = context.createMediaStreamSource(stream);
+    source.connect(analyser);
+    const samples = new Uint8Array(analyser.fftSize);
+    const timer = setInterval(() => {
+      analyser.getByteTimeDomainData(samples);
+      const loudest = samples.reduce((max, value) => Math.max(max, Math.abs(value - 128)), 0);
+      setLevel(Math.min(1, loudest / 64));
+    }, 80);
+    return () => {
+      clearInterval(timer);
+      source.disconnect();
+      void context.close();
+    };
+  }, [stream]);
+
+  if (level === null) return <Waveform active className="bg-white" />;
+  return (
+    <span aria-hidden="true" className="inline-flex h-7 items-center gap-1">
+      {Array.from({ length: BARS }, (_, index) => {
+        const shape = 1 - Math.abs(index - (BARS - 1) / 2) / BARS;
+        return <span key={index} className="w-1 rounded-full bg-white" style={{ height: `${Math.max(4, 28 * level * shape)}px` }} />;
+      })}
+    </span>
+  );
+}
+
+export function TalkButton({ party, language, state, again, onPress, hold, micStream }: Props) {
+  const labels = LABELS[language];
   const pressedAt = useRef<number | null>(null);
-  const usable = state === "normal" || state === "next";
-  const listening = state === "listening";
-
-  const color = party === "seller" ? "bg-seller" : "bg-buyer";
+  const usable = state === "idle";
+  const recording = state === "recording";
+  const identity =
+    party === "seller" ? "bg-seller text-white hover:bg-seller-hover active:bg-seller-hover" : "bg-buyer text-white hover:brightness-90 active:brightness-90";
   const look = {
-    normal: color,
-    next: `${color} ring-4 ring-notice-edge ring-offset-2 motion-safe:animate-pulse`,
-    waiting: "cursor-not-allowed bg-[#8f9aa8]",
-    listening: "bg-alert-ink",
+    idle: identity,
+    recording: identity,
+    understanding: `${identity} animate-understanding cursor-default`,
+    speaking: `${identity} cursor-default`,
+    disabled: "cursor-not-allowed border border-line bg-neutral text-muted",
   }[state];
 
   function toggle() {
-    if (listening) hold!.stop();
+    if (recording) hold!.stop();
     else if (usable) hold!.start();
   }
 
   function handleDown(event: PointerEvent<HTMLButtonElement>) {
     if (!hold || event.button !== 0) return;
-    if (listening) {
+    if (recording) {
       hold.stop(); // The second tap.
       return;
     }
@@ -65,9 +106,11 @@ export function TalkButton({ party, language, state, note, onPress, hold }: Prop
   return (
     <button
       type="button"
+      data-talk={party}
+      data-state={state}
       // Stays focusable while waiting, so keyboard users keep their place.
-      aria-disabled={state === "waiting" || (listening && !hold)}
-      aria-pressed={hold ? listening : undefined}
+      aria-disabled={!usable && !(recording && hold)}
+      aria-pressed={hold ? recording : undefined}
       onPointerDown={handleDown}
       onPointerUp={handleUp}
       onPointerCancel={handleUp}
@@ -80,16 +123,26 @@ export function TalkButton({ party, language, state, note, onPress, hold }: Prop
           toggle(); // Space or Enter.
         }
       }}
-      className={`flex min-h-16 w-full items-center justify-center gap-3 rounded-xl px-5 py-3 text-lg font-semibold text-white select-none active:translate-y-px ${hold ? "touch-none" : ""} ${look}`}
+      className={`flex min-h-[84px] w-full items-center justify-center gap-3 rounded-2xl px-5 py-3 text-xl font-semibold select-none ${hold ? "touch-none" : ""} ${look}`}
     >
-      <svg aria-hidden="true" viewBox="0 0 24 24" className="size-6 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-        <rect x="9" y="3" width="6" height="11" rx="3" />
-        <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-      </svg>
-      <span className="text-left leading-tight">
-        <span lang={language} className="block">{talk}</span>
-        <span className="block text-sm font-normal" lang="en">{note}</span>
+      {state === "idle" && <MicIcon className="size-6" />}
+      {recording && (
+        <>
+          <span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border-2 border-white bg-bad-edge" />
+          <MicLevel stream={micStream?.() ?? null} />
+        </>
+      )}
+      {state === "speaking" && <Waveform active className="bg-white" />}
+      <span lang={language}>
+        {state === "idle" && (again ? labels.sayAgain : labels.hold)}
+        {recording && labels.listening}
+        {state === "understanding" && labels.understanding}
+        {state === "speaking" && labels.setuSpeaking}
+        {state === "disabled" && fill(labels.turnOf, { name: labels.names[otherParty(party)] })}
       </span>
+      {(state === "idle" || state === "disabled") && (
+        <span className="text-base font-normal" lang="en">· {TALK_KEYS[party].label}</span>
+      )}
     </button>
   );
 }
