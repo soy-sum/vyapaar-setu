@@ -39,10 +39,10 @@ Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; n
 - `app/` page, layout, styles; `app/api/` has `health`, `stt`, `translate-extract`, `tts`
 - `components/` UI: `SplitCallScreen.tsx` picks the screen (Start, call, ReadBackScreen, QuotationScreen); one file per part. The quotation is a draft until the seller sends it, then the buyer accepts or asks for a change
 - `lib/providers/` `SpeechToText`, `Translator`, `TextToSpeech`, `DealExtractor` interfaces; `sarvam.ts`, `llm.ts` (Gemini, OpenAI, Anthropic), `interpret-prompt.ts`, `http.ts` (timeouts, retries, safe errors); `index.ts` is the only place that picks a provider
-- `lib/deal/` deterministic deal engine, pure TypeScript with no APIs: `engine.ts` (rules), `state.ts`, `types.ts`, `pricing.ts` (units, floors, totals), `lines.ts` (puts actions into words), `quotation.ts`, `extraction.ts` (makes LLM output safe), `format.ts`
+- `lib/deal/` deterministic deal engine, pure TypeScript with no APIs: `engine.ts` (rules), `state.ts`, `types.ts`, `pricing.ts` (units, floors, totals), `lines.ts` (puts actions into words), `quotation.ts`, `offers.ts` (buyer offers for the seller's tile, and which turns need a number check), `extraction.ts` (makes LLM output safe), `format.ts`
 - `lib/i18n/` `setu-lines.ts` (every Setu line in 6 languages) and `labels.ts` (screen labels). Hindi and Bengali must match `docs/SPEC.md`; Punjabi, Marathi and Kannada need native-speaker review
 - `lib/demo-login.ts` demo login (no passwords, one browser): the buyer's login never shows the deal card, floors or an unsent quotation
-- `lib/catalogue.ts` products, prices, floors, aliases
+- `lib/catalogue.ts` products, prices, floors, aliases; `lib/floor-settings.ts` the seller's own floors (Settings, this browser only, never sent; live calls carry them in `DealState.floors`)
 - `lib/call/` runs a call on screen: `useCall.ts` (captions, transcript, playing engine actions in order) and `speech.ts` (browser voices). `useLiveCall.ts` (push-to-talk turns), `recorder.ts`, `live-voice.ts`, `latency.ts`, `failures.ts` (what each failure offers the user), `loudness.ts`, `useTalkKeys.ts` (Space = seller, Enter = buyer)
 - `lib/sample-deal/` keyless guided replay: only words and extractions are scripted, the real engine does the rest. Every line has a recording in `public/sample` (a test checks); after changing wording run `npm run sample:audio`
 - `lib/server/` server-only key resolution, session cookie, turn limit, responses

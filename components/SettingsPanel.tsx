@@ -1,7 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { EMPTY_SETTINGS, type ClientSettings } from "@/lib/client-settings";
+import { CATALOGUE } from "@/lib/catalogue";
+import type { Floors } from "@/lib/deal/types";
+import { floorInputs, readFloors } from "@/lib/floor-settings";
 import { DEFAULT_MODELS, LLM_PROVIDERS, providerFromKey, type LlmProviderName } from "@/lib/llm-providers";
 
 const FIELD = "mt-1 w-full rounded-[10px] border border-line bg-surface px-3 py-2 font-normal disabled:bg-page disabled:text-muted";
@@ -11,15 +14,18 @@ interface Props {
   settings: ClientSettings;
   /** Keys already set on the server, which are always used first. */
   server: { sarvam: boolean; llm: boolean };
-  onSave: (settings: ClientSettings) => void;
+  /** The seller's lowest prices, or null when the buyer is logged in. */
+  floors: Floors | null;
+  onSave: (settings: ClientSettings, floors: Floors | null) => void;
   onClose: () => void;
 }
 
 const NAMES: Record<LlmProviderName, string> = { gemini: "Gemini", openai: "OpenAI", anthropic: "Anthropic" };
 
-export function SettingsPanel({ settings, server, onSave, onClose }: Props) {
+export function SettingsPanel({ settings, server, floors, onSave, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState(settings);
+  const [lowest, setLowest] = useState(() => floorInputs(floors));
   const [show, setShow] = useState(false);
   const set = (patch: Partial<ClientSettings>) => setDraft((current) => ({ ...current, ...patch }));
 
@@ -48,7 +54,7 @@ export function SettingsPanel({ settings, server, onSave, onClose }: Props) {
         autoComplete="off"
         onSubmit={(event) => {
           event.preventDefault();
-          onSave(draft);
+          onSave(draft, floors && readFloors(lowest));
         }}
       >
         <div>
@@ -99,8 +105,42 @@ export function SettingsPanel({ settings, server, onSave, onClose }: Props) {
           </label>
         )}
 
+        {floors && (
+          <fieldset className="border-t border-line pt-4">
+            <legend className="sr-only">Your lowest prices</legend>
+            <p className="text-sm font-semibold">Your lowest prices (seller only)</p>
+            <p className="mt-1 text-sm text-muted">
+              Setu asks you before you accept less. They stay in this browser, are never sent anywhere or shown to the buyer, and apply from the next live call.
+            </p>
+            <div className="mt-3 grid grid-cols-[1fr_7rem_7rem] items-center gap-2 text-sm">
+              <span />
+              <span className="text-muted">₹ per box</span>
+              <span className="text-muted">₹ per kg</span>
+              {CATALOGUE.map((item) => (
+                <Fragment key={item.id}>
+                  <span>{item.grade} · {item.sizeMm} mm</span>
+                  {(["per_box", "per_kg"] as const).map((unit) => (
+                    <input
+                      key={unit}
+                      type="number"
+                      min="0.01"
+                      step="any"
+                      inputMode="decimal"
+                      aria-label={`Lowest price for ${item.grade} ${item.sizeMm} mm ${unit.replace("_", " ")}`}
+                      placeholder={String(unit === "per_box" ? item.floorPerBox : item.floorPerKg)}
+                      value={lowest[`${item.id}|${unit}`] ?? ""}
+                      onChange={(e) => setLowest((current) => ({ ...current, [`${item.id}|${unit}`]: e.target.value }))}
+                      className={`${FIELD} mt-0`}
+                    />
+                  ))}
+                </Fragment>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
         <div className="flex flex-wrap justify-between gap-2 pt-2">
-          <button type="button" onClick={() => onSave(EMPTY_SETTINGS)} className="rounded-[10px] px-3 py-2 text-sm text-muted underline">
+          <button type="button" onClick={() => onSave(EMPTY_SETTINGS, floors)} className="rounded-[10px] px-3 py-2 text-sm text-muted underline">
             Clear keys
           </button>
           <div className="flex gap-2">
@@ -108,7 +148,7 @@ export function SettingsPanel({ settings, server, onSave, onClose }: Props) {
               Cancel
             </button>
             <button type="submit" className="rounded-[10px] bg-seller hover:bg-seller-hover min-h-11 px-4 py-2 font-semibold text-white">
-              Save keys
+              Save
             </button>
           </div>
         </div>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createDeal } from "@/lib/deal/engine";
 import { renderAction } from "@/lib/deal/lines";
 import { checkedNumbers, numbersInRefs } from "./number-check";
-import { otherParty, type Action, type DealState, type EngineResult, type Extraction, type Party } from "@/lib/deal/types";
+import { otherParty, type Action, type DealState, type EngineResult, type Extraction, type Floors, type Party } from "@/lib/deal/types";
 import { LABELS } from "@/lib/i18n/labels";
 import { SETU_LINES } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
@@ -109,9 +109,10 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
     abort.current = new AbortController();
   }, []);
 
-  const reset = useCallback(() => {
+  const reset = useCallback((floors?: Floors) => {
     stop();
     const next = fresh();
+    if (floors) next.deal = { ...next.deal, floors };
     dealRef.current = next.deal;
     setView(next);
   }, [stop]);

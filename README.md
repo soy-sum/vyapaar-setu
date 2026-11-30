@@ -11,7 +11,8 @@ An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Kolkata spe
 - interprets every turn by voice, in the first person;
 - fills a live deal card as they talk;
 - asks when a number has no unit ("per box or per kg?") and holds the offer back until it is clear;
-- privately warns the seller when an offer is below his floor price;
+- shows each speaker the numbers it understood, and sends nothing until they confirm;
+- shows the seller each price the buyer offers, with a private warning below the lowest price set in Settings;
 - reads the final terms back to each side in their own language, and needs a yes from both;
 - ends with the quotation already made: the seller sends it, and the buyer accepts it or asks for a change, each in their own language (a WhatsApp preview).
 

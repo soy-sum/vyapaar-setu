@@ -1,6 +1,7 @@
 // Turns engine actions into words, using the fixed templates in lib/i18n/setu-lines.ts.
 
 import { GST_RATE } from "@/lib/catalogue";
+import { LABELS } from "@/lib/i18n/labels";
 import { fill, SETU_LINES } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
 import { formatINR, formatNumber } from "./format";
@@ -88,6 +89,13 @@ export function renderRefs(state: DealState, refs: FieldRef[], language: Languag
     return ref.field === "price" ? fill(t.linePrice, { label, price: shown }) : fill(t.lineQuantity, { label, quantity: shown });
   });
   return parts.join(", ") + t.sentenceEnd;
+}
+
+/** "Rakesh accepts: E6013 2.5 mm at ₹140 per kg." From the card, in the listener's language. */
+export function renderOfferAccepted(line: LineItem, language: LanguageCode): string {
+  const t = SETU_LINES[language];
+  const price = renderValue({ lineId: line.id, field: "price" }, line.price.value!, language);
+  return fill(t.offerAccepted, { name: LABELS[language].names.seller, item: fill(t.linePrice, { label: lineLabel(line), price }) });
 }
 
 /** Built only from the deal card, for one listener. Throws if the deal is incomplete. */

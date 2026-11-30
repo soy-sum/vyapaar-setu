@@ -61,6 +61,13 @@ const en = {
   stillOpen: "Still open",
   backToCall: "Back to the call",
   endWithout: "End without a quotation",
+  offerProposes: "{name} proposes {price}",
+  offerYouSaid: "You said {price}",
+  offerFloor: "Your lowest price is {floor}. Do you still want to accept?",
+  acceptPrice: "Accept {price}",
+  replyByVoice: "Reply by voice",
+  checkTitle: "Is this what you said?",
+  confirmNumbers: "Confirm",
 };
 
 export type Labels = typeof en;
@@ -123,6 +130,13 @@ const hi: Labels = {
   stillOpen: "बाकी है",
   backToCall: "कॉल पर वापस जाएँ",
   endWithout: "बिना कोटेशन समाप्त करें",
+  offerProposes: "{name} का प्रस्ताव: {price}",
+  offerYouSaid: "आपने कहा: {price}",
+  offerFloor: "आपकी सबसे कम कीमत {floor} है। फिर भी मंज़ूर करें?",
+  acceptPrice: "{price} मंज़ूर",
+  replyByVoice: "बोलकर जवाब दें",
+  checkTitle: "क्या आपने यही कहा?",
+  confirmNumbers: "हाँ, सही है",
 };
 
 const bn: Labels = {
@@ -183,6 +197,13 @@ const bn: Labels = {
   stillOpen: "বাকি আছে",
   backToCall: "কলে ফিরে যান",
   endWithout: "কোটেশন ছাড়া শেষ করুন",
+  offerProposes: "{name}-এর প্রস্তাব: {price}",
+  offerYouSaid: "আপনি বলেছেন: {price}",
+  offerFloor: "আপনার সর্বনিম্ন দাম {floor}। তবুও মঞ্জুর করবেন?",
+  acceptPrice: "{price} মঞ্জুর",
+  replyByVoice: "বলে উত্তর দিন",
+  checkTitle: "আপনি কি এটাই বলেছেন?",
+  confirmNumbers: "হ্যাঁ, ঠিক",
 };
 
 const pa: Labels = {
@@ -243,6 +264,13 @@ const pa: Labels = {
   stillOpen: "ਬਾਕੀ ਹੈ",
   backToCall: "ਕਾਲ 'ਤੇ ਵਾਪਸ ਜਾਓ",
   endWithout: "ਬਿਨਾਂ ਕੋਟੇਸ਼ਨ ਖਤਮ ਕਰੋ",
+  offerProposes: "{name} ਦੀ ਪੇਸ਼ਕਸ਼: {price}",
+  offerYouSaid: "ਤੁਸੀਂ ਕਿਹਾ: {price}",
+  offerFloor: "ਤੁਹਾਡੀ ਸਭ ਤੋਂ ਘੱਟ ਕੀਮਤ {floor} ਹੈ। ਫਿਰ ਵੀ ਮਨਜ਼ੂਰ ਕਰਨਾ ਹੈ?",
+  acceptPrice: "{price} ਮਨਜ਼ੂਰ",
+  replyByVoice: "ਬੋਲ ਕੇ ਜਵਾਬ ਦਿਓ",
+  checkTitle: "ਕੀ ਤੁਸੀਂ ਇਹੀ ਕਿਹਾ?",
+  confirmNumbers: "ਹਾਂ, ਸਹੀ ਹੈ",
 };
 
 const mr: Labels = {
@@ -303,6 +331,13 @@ const mr: Labels = {
   stillOpen: "बाकी आहे",
   backToCall: "कॉलवर परत जा",
   endWithout: "कोटेशनशिवाय संपवा",
+  offerProposes: "{name} यांचा प्रस्ताव: {price}",
+  offerYouSaid: "तुम्ही म्हणालात: {price}",
+  offerFloor: "तुमची सर्वात कमी किंमत {floor} आहे. तरीही मंजूर करायचे?",
+  acceptPrice: "{price} मंजूर",
+  replyByVoice: "बोलून उत्तर द्या",
+  checkTitle: "तुम्ही हेच म्हणालात का?",
+  confirmNumbers: "होय, बरोबर",
 };
 
 const kn: Labels = {
@@ -363,6 +398,13 @@ const kn: Labels = {
   stillOpen: "ಬಾಕಿ ಇದೆ",
   backToCall: "ಕರೆಗೆ ಹಿಂತಿರುಗಿ",
   endWithout: "ಕೊಟೇಶನ್ ಇಲ್ಲದೆ ಮುಗಿಸಿ",
+  offerProposes: "{name} ಪ್ರಸ್ತಾಪ: {price}",
+  offerYouSaid: "ನೀವು ಹೇಳಿದ್ದು: {price}",
+  offerFloor: "ನಿಮ್ಮ ಅತಿ ಕಡಿಮೆ ಬೆಲೆ {floor}. ಆದರೂ ಒಪ್ಪುತ್ತೀರಾ?",
+  acceptPrice: "{price} ಒಪ್ಪಿಗೆ",
+  replyByVoice: "ಮಾತಿನಲ್ಲಿ ಉತ್ತರಿಸಿ",
+  checkTitle: "ನೀವು ಹೇಳಿದ್ದು ಇದೇನಾ?",
+  confirmNumbers: "ಹೌದು, ಸರಿ",
 };
 
 export const LABELS: Record<LanguageCode, Labels> = {

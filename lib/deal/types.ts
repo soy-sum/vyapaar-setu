@@ -125,7 +125,11 @@ export interface Held {
   refs: FieldRef[];
 }
 
+/** Lowest prices the seller set, by catalogue id. Anything missing uses the catalogue's floor. Seller only. */
+export type Floors = Record<string, { per_box?: number; per_kg?: number }>;
+
 export interface DealState {
+  floors?: Floors;
   lines: LineItem[];
   terms: Terms;
   history: HistoryEntry[];

@@ -5,7 +5,10 @@ import type { ClientSettings } from "@/lib/client-settings";
 import { dealContext } from "@/lib/deal/context";
 import { didntCatch, processTurn, requestClose } from "@/lib/deal/engine";
 import { parseExtraction } from "@/lib/deal/extraction";
-import { otherParty, type Action, type EngineResult, type Party } from "@/lib/deal/types";
+import { hasNumbers } from "@/lib/deal/offers";
+import { renderOfferAccepted } from "@/lib/deal/lines";
+import { otherParty, type Action, type EngineResult, type Extraction, type Floors, type LineItem, type Party } from "@/lib/deal/types";
+import { LABELS } from "@/lib/i18n/labels";
 import { SETU_LINES } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
 import { callApi, newId } from "./api";
@@ -58,7 +61,7 @@ export function useLiveVoice(settings: ClientSettings) {
 type Live = ReturnType<typeof useLiveVoice>;
 
 /** Push-to-talk call: record, transcribe, interpret, run the deal engine, speak (SPEC 5). */
-export function useLiveCall(call: Call, live: Live, settings: ClientSettings, languages: Record<Party, LanguageCode>) {
+export function useLiveCall(call: Call, live: Live, settings: ClientSettings, languages: Record<Party, LanguageCode>, floors: Floors) {
   const [started, setStarted] = useState(false);
   const [agreed, setAgreed] = useState<Record<Party, boolean>>({ seller: false, buyer: false });
   const [recording, setRecording] = useState<Party | null>(null);
@@ -67,6 +70,8 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
   const [problem, setProblem] = useState<LiveProblem | null>(null);
   const [micProblem, setMicProblem] = useState<MicProblem | null>(null);
   const [limitReached, setLimitReached] = useState(false);
+  /** Numbers waiting for their speaker to confirm. Nothing has reached the deal or the other side yet. */
+  const [check, setCheck] = useState<{ party: Party; extraction: Extraction; answer: (right: boolean) => void } | null>(null);
   const failed = useRef<FailedTurn | null>(null);
   const busyRef = useRef(false);
   const agreedRef = useRef(agreed);
@@ -148,7 +153,7 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
     setMicProblem(null);
     setLimitReached(false);
     live.voice.unlock();
-    call.reset();
+    call.reset(floors);
     setAgreedNow({ seller: false, buyer: false });
     lastQuestion.current = { seller: null, buyer: null };
     setTimings([]);
@@ -346,6 +351,19 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
         return;
       }
 
+      if (hasNumbers(extraction)) {
+        const askedAt = performance.now();
+        const right = await askIfRight(party, extraction, signal);
+        if (signal.aborted) return;
+        if (!right) {
+          updateTiming(id, { note: "taken back by the speaker" });
+          call.setHint({ party, text: LABELS[languages[party]].sayAgain });
+          return;
+        }
+        // Time spent reading the tile is not the app's latency.
+        beginTurn(id, signal, endedAt + (performance.now() - askedAt));
+      }
+
       const result = processTurn(call.getDeal(), { id, party, at: Date.now(), extraction });
       await present(result, party, text, signal, { extraction });
     } catch (error) {
@@ -355,6 +373,40 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
         setBusyNow(false);
         idle();
       }
+    }
+  }
+
+  /** Shows the speaker what was understood. False means the turn is thrown away. */
+  function askIfRight(party: Party, extraction: Extraction, signal: AbortSignal): Promise<boolean> {
+    return new Promise((resolve) => {
+      const answer = (right: boolean) => {
+        signal.removeEventListener("abort", stop);
+        setCheck(null);
+        resolve(right);
+      };
+      const stop = () => answer(false);
+      signal.addEventListener("abort", stop);
+      setCheck({ party, extraction, answer });
+      call.setStatus({ kind: "ready" });
+    });
+  }
+
+  /** The seller tapped Accept on the buyer's price. Both still confirm the final terms. */
+  async function acceptOffer(line: LineItem) {
+    if (busyRef.current || current.current || wanted.current) return;
+    live.voice.unlock();
+    clearProblem();
+    const signal = call.getSignal();
+    const id = newId();
+    setBusyNow(true);
+    beginTurn(id, signal, null);
+    const said = renderOfferAccepted(line, languages.seller);
+    call.caption("seller", "own", said, languages.seller);
+    const extraction = parseExtraction({ intent: "accept", llm_confidence: 1, translation: renderOfferAccepted(line, languages.buyer) });
+    await present(processTurn(call.getDeal(), { id, party: "seller", at: Date.now(), extraction }), "seller", said, signal);
+    if (!signal.aborted) {
+      setBusyNow(false);
+      idle();
     }
   }
 
@@ -382,6 +434,8 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
     pause,
     agree,
     closeDeal,
+    check,
+    acceptOffer,
     problem,
     dismissProblem: () => setProblem(null),
     retry,

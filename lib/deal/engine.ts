@@ -224,7 +224,7 @@ function applyPrice(work: Work, line: LineItem, item: ExtractedItem, amount: num
     ask(work, { kind: "implausible_unit", lineId: line.id, item: { ...question, price_unit: unit }, suggested });
     return;
   }
-  const floor = floorIn(unit, catalogueItem);
+  const floor = floorIn(unit, catalogueItem, work.state.floors);
   if (floor !== null && amount < floor) {
     work.actions.push({ type: "floor_nudge", to: "seller", silent: true, lineId: line.id, offer: amount, floor, unit });
   }

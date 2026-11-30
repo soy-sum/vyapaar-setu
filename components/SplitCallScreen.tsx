@@ -7,8 +7,10 @@ import { useCall } from "@/lib/call/useCall";
 import { useLiveCall, useLiveVoice } from "@/lib/call/useLiveCall";
 import { useTalkKeys } from "@/lib/call/useTalkKeys";
 import { buildQuotation } from "@/lib/deal/quotation";
+import { buyerOffers } from "@/lib/deal/offers";
 import { canApprove } from "@/lib/deal/state";
-import type { Party } from "@/lib/deal/types";
+import type { Floors, Party } from "@/lib/deal/types";
+import { loadFloors, saveFloors } from "@/lib/floor-settings";
 import { seesSellerSide, VIEWERS, type Viewer } from "@/lib/demo-login";
 import { LABELS } from "@/lib/i18n/labels";
 import { getLanguage, LANGUAGES, type LanguageCode } from "@/lib/languages";
@@ -23,6 +25,7 @@ import { EndCallDialog } from "./EndCallDialog";
 import { FloorNudge } from "./FloorNudge";
 import { Avatar, Chip, SECONDARY } from "./Icons";
 import { MicHelp } from "./MicHelp";
+import { NumberCheckTile, OfferTile } from "./NumberTiles";
 import { QuotationScreen, type Offer } from "./QuotationScreen";
 import { ReadBackScreen } from "./ReadBackScreen";
 import { SettingsPanel } from "./SettingsPanel";
@@ -40,6 +43,9 @@ type Mode = "checking" | "live" | "no_key" | "offline";
 export function SplitCallScreen() {
   const [mode, setMode] = useState<Mode>("checking");
   const [settings, setSettings] = useState<ClientSettings>(EMPTY_SETTINGS);
+  const [floors, setFloors] = useState<Floors>({});
+  /** Offers the seller has already answered, by voice or by tapping. */
+  const [answeredOffers, setAnsweredOffers] = useState<string[]>([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chosen, setChosen] = useState<Record<Party, LanguageCode>>({ seller: "hi-IN", buyer: "bn-IN" });
   const [sampleOn, setSampleOn] = useState(false);
@@ -57,7 +63,7 @@ export function SplitCallScreen() {
   const liveVoice = useLiveVoice(settings);
   const call = useCall(languages, sampleOn ? SAMPLE_VOICE : liveVoice.voice);
   const sample = useSampleDeal(call);
-  const live = useLiveCall(call, liveVoice, settings, languages);
+  const live = useLiveCall(call, liveVoice, settings, languages, floors);
   const { deal } = call;
   const [present, setPresent] = useState({ sarvam: false, llm: false });
   const [onServer, setOnServer] = useState({ sarvam: false, llm: false });
@@ -85,6 +91,7 @@ export function SplitCallScreen() {
   useEffect(() => {
     const saved = loadSettings();
     setSettings(saved);
+    setFloors(loadFloors());
     void checkMode(saved);
   }, [checkMode]);
 
@@ -96,10 +103,12 @@ export function SplitCallScreen() {
     if (!call.readBack || deal.phase === "awaiting_confirmation") setConversation(false);
   }, [call.readBack, deal.phase]);
 
-  function handleSave(next: ClientSettings) {
+  function handleSave(next: ClientSettings, nextFloors: Floors | null) {
     if (live.inCall) live.end();
     setSettings(next);
-    setStorageBlocked(!saveSettings(next));
+    const stored = saveSettings(next);
+    if (nextFloors) setFloors(nextFloors);
+    setStorageBlocked(!(nextFloors ? saveFloors(nextFloors) && stored : stored));
     setSettingsOpen(false);
     setNotice(null);
     void checkMode(next);
@@ -109,6 +118,7 @@ export function SplitCallScreen() {
     setNotice(null);
     setQuotation(null);
     setConversation(false);
+    setAnsweredOffers([]);
     setTimingOpen(false);
     setStartedAt(Date.now());
   }
@@ -186,6 +196,14 @@ export function SplitCallScreen() {
   const inCall = sampleOn || live.inCall;
   const showReadBack = inCall && call.readBack && deal.phase !== "negotiating" && deal.pending.length === 0 && !conversation;
 
+  const allOffers = buyerOffers(deal);
+  const offers = allOffers.filter(({ key }) => !answeredOffers.includes(key));
+  const lastSpeaker = call.transcript.findLast((entry) => entry.who !== "setu")?.who;
+  // Whatever the seller says next, the offer has been answered.
+  useEffect(() => {
+    if (lastSpeaker === "seller") setAnsweredOffers(buyerOffers(call.getDeal()).map(({ key }) => key));
+  }, [lastSpeaker, call.getDeal]);
+
   useTalkKeys({
     enabled: inCall && !settingsOpen && !endingCall && quotation === null,
     down: (party) => {
@@ -220,6 +238,7 @@ export function SplitCallScreen() {
 
   function guide(): string {
     const { status, repeat } = call;
+    if (live.check) return `${PEOPLE[live.check.party].name}: check the numbers, then confirm · nothing was sent`;
     if (repeat) return `Waiting for ${PEOPLE[repeat.party].name} to repeat · nothing was sent`;
     if (canApprove(deal)) return "Deal confirmed. Rakesh can make the quotation and send it.";
     if (sampleOn) {
@@ -265,6 +284,25 @@ export function SplitCallScreen() {
       micStream={live.micStream}
     />
   );
+
+  /** Numbers to confirm, above that side's talk button. */
+  function tiles(party: Party) {
+    return (
+      <>
+        {live.check?.party === party && <NumberCheckTile extraction={live.check.extraction} language={languages[party]} onAnswer={live.check.answer} />}
+        {party === "seller" && seesSellerSide(viewer) && offers.map((offer) => (
+          <OfferTile
+            key={offer.key}
+            offer={offer}
+            language={languages.seller}
+            busy={live.busy || live.recording !== null || deal.pending.length > 0}
+            onAccept={sampleOn ? undefined : () => void live.acceptOffer(offer.line)}
+            onReply={sampleOn ? undefined : () => setAnsweredOffers((keys) => [...keys, offer.key])}
+          />
+        ))}
+      </>
+    );
+  }
 
   function person(party: Party) {
     const { name, city, role, initial } = PEOPLE[party];
@@ -361,7 +399,7 @@ export function SplitCallScreen() {
         <StartScreen
           languages={chosen}
           onLanguage={chooseLanguage}
-          message={storageBlocked ? "This browser blocked storage, so your keys last only until you reload." : startMessage()}
+          message={storageBlocked ? "This browser blocked storage, so your settings last only until you reload." : startMessage()}
           notice={notice}
           sampleFirst={mode !== "live"}
           viewer={viewer}
@@ -411,7 +449,7 @@ export function SplitCallScreen() {
           captions={call.captions}
           transcript={call.transcript}
           confirmedAt={call.confirmedAt}
-          talk={(party) => <>{talk(party)}{hint(party)}</>}
+          talk={(party) => <div className="space-y-3">{tiles(party)}{talk(party)}{hint(party)}</div>}
           onApprove={makeQuotation}
           onTranscript={() => setShowTranscript(true)}
           onBack={() => setConversation(true)}
@@ -425,7 +463,8 @@ export function SplitCallScreen() {
           <section aria-label="Seller" className="flex min-w-0 flex-col gap-3 p-4 lg:min-h-0 lg:px-5">
             {person("seller")}
             <Captions party="seller" language={languages.seller} captions={call.captions.seller} repeat={call.repeat} large={call.textOnly === "seller"} />
-            {seesSellerSide(viewer) && <FloorNudge deal={deal} language={languages.seller} />}
+            {seesSellerSide(viewer) && <FloorNudge deal={deal} language={languages.seller} except={offers.map(({ line }) => line.id)} />}
+            {tiles("seller")}
             {hint("seller")}
             {talk("seller")}
           </section>
@@ -435,6 +474,7 @@ export function SplitCallScreen() {
             {person("buyer")}
             <Captions party="buyer" language={languages.buyer} captions={call.captions.buyer} repeat={call.repeat} large={call.textOnly === "buyer"} />
             <SoFarCard deal={deal} language={languages.buyer} />
+            {tiles("buyer")}
             {hint("buyer")}
             {talk("buyer")}
           </section>
@@ -474,7 +514,7 @@ export function SplitCallScreen() {
       {endingCall && <EndCallDialog deal={deal} language={languages.seller} onBack={() => setEndingCall(false)} onEnd={leave} />}
       {showTranscript && <TranscriptDialog entries={call.transcript} languages={languages} onClose={() => setShowTranscript(false)} />}
       {settingsOpen && (
-        <SettingsPanel settings={settings} server={onServer} onSave={handleSave} onClose={() => setSettingsOpen(false)} />
+        <SettingsPanel settings={settings} server={onServer} floors={seesSellerSide(viewer) ? floors : null} onSave={handleSave} onClose={() => setSettingsOpen(false)} />
       )}
     </div>
   );

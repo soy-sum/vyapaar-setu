@@ -1,5 +1,5 @@
 import { CATALOGUE, GST_RATE, type CatalogueItem } from "@/lib/catalogue";
-import type { DealState, LineItem, Price, PriceUnit, Unit } from "./types";
+import type { DealState, Floors, LineItem, Price, PriceUnit, Unit } from "./types";
 
 /** SPEC 6.2: how close a price must be to a list price to be taken for that unit. */
 export const PLAUSIBLE_RANGE = 0.3;
@@ -29,10 +29,10 @@ export function canReuseUnit(amount: number, agreed: Price, item: CatalogueItem 
 }
 
 /** Floor in the unit being discussed, or null when it cannot be converted exactly. */
-export function floorIn(unit: PriceUnit, item: CatalogueItem | null): number | null {
+export function floorIn(unit: PriceUnit, item: CatalogueItem | null, floors: Floors = {}): number | null {
   if (!item) return null;
-  if (unit === "per_box") return item.floorPerBox;
-  if (unit === "per_kg") return item.floorPerKg;
+  if (unit === "per_box") return floors[item.id]?.per_box ?? item.floorPerBox;
+  if (unit === "per_kg") return floors[item.id]?.per_kg ?? item.floorPerKg;
   return null;
 }
 
@@ -43,11 +43,11 @@ export interface FloorBreach {
 }
 
 /** Lines whose current clear price is under the floor. For the seller's screen only. */
-export function floorBreaches(state: Pick<DealState, "lines">): FloorBreach[] {
+export function floorBreaches(state: Pick<DealState, "lines" | "floors">): FloorBreach[] {
   return state.lines.flatMap((line) => {
     const price = line.price.value;
     if (!price?.unit || line.price.status === "needs_clarification") return [];
-    const floor = floorIn(price.unit, catalogueFor(line));
+    const floor = floorIn(price.unit, catalogueFor(line), state.floors);
     return floor !== null && price.amount < floor ? [{ line, offer: price.amount, floor }] : [];
   });
 }

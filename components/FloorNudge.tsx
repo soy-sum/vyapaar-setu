@@ -5,9 +5,9 @@ import { LABELS } from "@/lib/i18n/labels";
 import type { LanguageCode } from "@/lib/languages";
 import { LockIcon } from "./Icons";
 
-/** Seller's side only. Stays until the price on the card is back at or above the floor. */
-export function FloorNudge({ deal, language }: { deal: DealState; language: LanguageCode }) {
-  const breaches = floorBreaches(deal);
+/** Seller's side only. Lines in `except` already show their warning on an offer tile. Stays until the price on the card is back at or above the floor. */
+export function FloorNudge({ deal, language, except = [] }: { deal: DealState; language: LanguageCode; except?: string[] }) {
+  const breaches = floorBreaches(deal).filter(({ line }) => !except.includes(line.id));
   if (breaches.length === 0) return null;
   return (
     <div role="alert" lang={language} className="flex animate-pulse-twice gap-3 rounded-xl border border-attention-edge bg-attention px-4 py-3 text-attention-ink">
