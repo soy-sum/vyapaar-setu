@@ -36,6 +36,22 @@ export function floorIn(unit: PriceUnit, item: CatalogueItem | null): number | n
   return null;
 }
 
+export interface FloorBreach {
+  line: LineItem;
+  offer: number;
+  floor: number;
+}
+
+/** Lines whose current clear price is under the floor. For the seller's screen only. */
+export function floorBreaches(state: Pick<DealState, "lines">): FloorBreach[] {
+  return state.lines.flatMap((line) => {
+    const price = line.price.value;
+    if (!price?.unit || line.price.status === "needs_clarification") return [];
+    const floor = floorIn(price.unit, catalogueFor(line));
+    return floor !== null && price.amount < floor ? [{ line, offer: price.amount, floor }] : [];
+  });
+}
+
 function convertQuantity(amount: number, from: Unit, to: Unit, item: CatalogueItem | null): number | null {
   if (from === to) return amount;
   if (!item) return null;

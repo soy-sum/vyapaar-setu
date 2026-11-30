@@ -14,6 +14,9 @@
   --color-buyer-soft: #e2f2ed;
   --color-notice: #fff1cf;
   --color-notice-ink: #6b4700;
+  --color-notice-edge: #e39a12;
+  --color-alert: #fde4e1;
+  --color-alert-ink: #a3241a;
 }
 
 body {

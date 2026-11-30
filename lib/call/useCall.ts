@@ -1,0 +1,175 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createDeal } from "@/lib/deal/engine";
+import { phrasesFor, renderAction } from "@/lib/deal/lines";
+import type { DealState, EngineResult, Party } from "@/lib/deal/types";
+import type { LanguageCode } from "@/lib/languages";
+
+export interface Caption {
+  id: number;
+  kind: "own" | "translated" | "setu";
+  text: string;
+  language: LanguageCode;
+}
+
+/** One line of the bilingual transcript. Never contains seller-only warnings. */
+export interface TranscriptEntry {
+  id: number;
+  who: Party | "setu";
+  seller?: string;
+  buyer?: string;
+}
+
+export type CallStatus =
+  | { kind: "ready" }
+  | { kind: "agreeing" }
+  | { kind: "listening" | "understanding"; party: Party }
+  | { kind: "speaking"; to: Party };
+
+export type Speak = (text: string, language: LanguageCode, signal: AbortSignal) => Promise<boolean>;
+
+interface CallView {
+  deal: DealState;
+  captions: Record<Party, Caption[]>;
+  transcript: TranscriptEntry[];
+  status: CallStatus;
+  hint: { party: Party; text: string } | null;
+  /** Languages this browser has no voice for. */
+  silentLanguages: LanguageCode[];
+  confirmedAt: number | null;
+}
+
+const fresh = (): CallView => ({
+  deal: createDeal(),
+  captions: { seller: [], buyer: [] },
+  transcript: [],
+  status: { kind: "ready" },
+  hint: null,
+  silentLanguages: [],
+  confirmedAt: null,
+});
+
+/**
+ * Runs a call on screen: shows what each side said, applies engine results and plays
+ * Setu's lines in order. The sample deal drives it now; live mode will drive the same one.
+ */
+export function useCall(languages: Record<Party, LanguageCode>, speak: Speak) {
+  const [view, setView] = useState(fresh);
+  const dealRef = useRef(view.deal);
+  const nextId = useRef(1);
+  const abort = useRef(new AbortController());
+
+  const patch = useCallback((change: Partial<CallView>) => setView((current) => ({ ...current, ...change })), []);
+
+  const stop = useCallback(() => {
+    abort.current.abort();
+    abort.current = new AbortController();
+  }, []);
+
+  const reset = useCallback(() => {
+    stop();
+    const next = fresh();
+    dealRef.current = next.deal;
+    setView(next);
+  }, [stop]);
+
+  useEffect(() => stop, [stop]);
+
+  const setStatus = useCallback((status: CallStatus) => patch({ status }), [patch]);
+  const setHint = useCallback((hint: CallView["hint"]) => patch({ hint }), [patch]);
+
+  const caption = useCallback((party: Party, kind: Caption["kind"], text: string, language: LanguageCode) => {
+    const entry: Caption = { id: nextId.current++, kind, text, language };
+    setView((current) => ({ ...current, captions: { ...current.captions, [party]: [...current.captions[party], entry] } }));
+  }, []);
+
+  const record = useCallback((entry: Omit<TranscriptEntry, "id">) => {
+    const id = nextId.current++;
+    setView((current) => ({ ...current, transcript: [...current.transcript, { id, ...entry }] }));
+  }, []);
+
+  const play = useCallback(
+    async (text: string, language: LanguageCode, signal: AbortSignal) => {
+      const spoken = await speak(text, language, signal);
+      if (spoken || signal.aborted) return;
+      setView((current) =>
+        current.silentLanguages.includes(language)
+          ? current
+          : { ...current, silentLanguages: [...current.silentLanguages, language] },
+      );
+    },
+    [speak],
+  );
+
+  /** Says one of Setu's lines to one side. */
+  const setuSays = useCallback(
+    async (party: Party, text: string, signal: AbortSignal) => {
+      if (signal.aborted) return;
+      setStatus({ kind: "speaking", to: party });
+      caption(party, "setu", text, languages[party]);
+      await play(text, languages[party], signal);
+    },
+    [caption, languages, play, setStatus],
+  );
+
+  const greet = useCallback(
+    async (signal: AbortSignal) => {
+      const greeting = (party: Party) => phrasesFor(languages[party]).greeting;
+      // Both sides see the AI disclosure at once, even if the spoken greeting is skipped.
+      for (const party of ["seller", "buyer"] as const) caption(party, "setu", greeting(party), languages[party]);
+      record({ who: "setu", seller: greeting("seller"), buyer: greeting("buyer") });
+      for (const party of ["seller", "buyer"] as const) {
+        setStatus({ kind: "speaking", to: party });
+        await play(greeting(party), languages[party], signal);
+        if (signal.aborted) return;
+      }
+      setStatus({ kind: "agreeing" });
+    },
+    [caption, languages, play, record, setStatus],
+  );
+
+  /** Shows an engine result and plays everything it calls for, in order. */
+  const present = useCallback(
+    async (result: EngineResult, speaker: Party, original: string, signal: AbortSignal) => {
+      dealRef.current = result.state;
+      patch({
+        deal: result.state,
+        hint: null,
+        ...(result.actions.some((action) => action.type === "deal_confirmed") ? { confirmedAt: Date.now() } : {}),
+      });
+
+      const delivered = result.actions.find((action) => action.type === "deliver" || action.type === "deliver_resolved");
+      if (original) {
+        const translated = delivered && renderAction(result.state, delivered, languages[delivered.to]);
+        record({ who: speaker, [speaker]: original, ...(delivered && { [delivered.to]: translated }) });
+      }
+
+      for (const action of result.actions) {
+        if ("silent" in action) continue; // Shown on the seller's screen from the deal itself.
+        const text = renderAction(result.state, action, languages[action.to]);
+        if (action.type === "deliver" || action.type === "deliver_resolved") {
+          setStatus({ kind: "speaking", to: action.to });
+          caption(action.to, "translated", text, languages[action.to]);
+          await play(text, languages[action.to], signal);
+        } else {
+          if (action.type === "didnt_catch") setHint({ party: action.to, text: "Didn't catch that" });
+          record({ who: "setu", [action.to]: text });
+          await setuSays(action.to, text, signal);
+        }
+        if (signal.aborted) return;
+      }
+      setStatus({ kind: "ready" });
+    },
+    [caption, languages, patch, play, record, setHint, setStatus, setuSays],
+  );
+
+  return {
+    ...view,
+    getDeal: useCallback(() => dealRef.current, []),
+    getSignal: useCallback(() => abort.current.signal, []),
+    stop, reset, setStatus, setHint, caption, play, greet, present, record,
+  };
+}
+
+export type Call = ReturnType<typeof useCall>;

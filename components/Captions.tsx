@@ -1,8 +1,50 @@
-/** Placeholder: shows each turn in the listener's language once calls work. */
-export function Captions() {
+"use client";
+
+import { useEffect, useRef } from "react";
+import type { Caption } from "@/lib/call/useCall";
+import type { Party } from "@/lib/deal/types";
+import { htmlLang } from "@/lib/languages";
+
+export function Captions({ party, captions }: { party: Party; captions: Caption[] }) {
+  const list = useRef<HTMLOListElement>(null);
+
+  useEffect(() => {
+    list.current?.scrollTo({ top: list.current.scrollHeight });
+  }, [captions.length]);
+
+  if (captions.length === 0) {
+    return (
+      <div className="flex h-52 shrink-0 items-center justify-center rounded-xl border border-dashed border-line bg-white/50 p-4 text-center text-sm text-muted md:h-auto md:min-h-40 md:flex-1">
+        Captions will appear here as each side speaks.
+      </div>
+    );
+  }
+
   return (
-    <div className="flex min-h-32 flex-1 items-center justify-center rounded-xl border border-dashed border-line p-4 text-center text-sm text-muted">
-      Captions will appear here as each side speaks.
-    </div>
+    <ol
+      ref={list}
+      tabIndex={0}
+      aria-label={`${party === "seller" ? "Seller" : "Buyer"} captions`}
+      aria-live="polite"
+      className="h-64 shrink-0 space-y-2 overflow-y-auto rounded-xl bg-white/60 p-3 md:h-auto md:min-h-40 md:flex-1 md:basis-0"
+    >
+      {captions.map((caption) => (
+        <li key={caption.id} className={`flex ${caption.kind === "own" ? "justify-end" : "justify-start"}`}>
+          <p
+            lang={htmlLang(caption.language)}
+            className={`max-w-[88%] rounded-2xl px-4 py-2 text-lg leading-relaxed ${
+              caption.kind === "own"
+                ? party === "seller" ? "bg-seller text-white" : "bg-buyer text-white"
+                : caption.kind === "setu"
+                  ? "border border-ink/20 bg-ink text-white"
+                  : "border border-line bg-white"
+            }`}
+          >
+            {caption.kind === "setu" && <span className="mb-0.5 block text-xs font-semibold text-white/75" lang="en">Setu</span>}
+            {caption.text}
+          </p>
+        </li>
+      ))}
+    </ol>
   );
 }

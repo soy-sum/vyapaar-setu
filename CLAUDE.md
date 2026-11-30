@@ -2,7 +2,7 @@
 
 **Never commit keys. The app must start without keys.**
 
-The full build spec is `docs/SPEC.md`. Build it chunk by chunk (section 13), one commit per chunk. Done: Chunk 1.
+The full build spec is `docs/SPEC.md`. Build it chunk by chunk (section 13), one commit per chunk. Done: Chunks 1 and 2.
 
 ## Product
 A voice-first web app for cross-language B2B sales calls (Scaler x Wispr "India Runs on Voice" hackathon, Round 2; due 30 Nov 2026, 11:59 pm IST). An MSME electrode manufacturer in Ludhiana (speaks Hindi) negotiates with a new distributor in Tamil Nadu (speaks Tamil). Each speaks their own language. The app:
@@ -34,11 +34,12 @@ Next.js (App Router), TypeScript, Tailwind CSS, Node 20. Multi-stage Dockerfile 
 
 ## Folder map
 - `app/` page, layout, styles; `app/api/` has `health`, `stt`, `translate-extract`, `tts`
-- `components/` UI. FloorNudge, ReadBack and WhatsAppMock are placeholders; TalkButton and Captions are partial
+- `components/` UI. recording in TalkButton comes with live mode
 - `lib/providers/` `SpeechToText`, `Translator`, `TextToSpeech`, `DealExtractor` interfaces; Sarvam and LLM stubs; `index.ts` is the only place that picks a provider
-- `lib/deal/` deterministic deal engine, pure TypeScript with no APIs: `engine.ts` (rules), `state.ts`, `types.ts`, `pricing.ts` (units, floors, totals), `lines.ts` (fixed Hindi/Tamil/English wording), `extraction.ts` (makes LLM output safe), `format.ts`
+- `lib/deal/` deterministic deal engine, pure TypeScript with no APIs: `engine.ts` (rules), `state.ts`, `types.ts`, `pricing.ts` (units, floors, totals), `lines.ts` (fixed Hindi/Tamil/English wording), `labels.ts` (screen labels), `quotation.ts`, `extraction.ts` (makes LLM output safe), `format.ts`
 - `lib/catalogue.ts` products, prices, floors, aliases
-- `lib/sample-deal/` keyless guided replay (later)
+- `lib/call/` runs a call on screen: `useCall.ts` (captions, transcript, playing engine actions in order) and `speech.ts` (browser voices). Live mode must use the same `useCall`
+- `lib/sample-deal/` keyless guided replay: only words and extractions are scripted, the real engine does the rest
 - `lib/server/` server-only key resolution, turn limit, responses
 - `lib/languages.ts` supported languages; `lib/headers.ts`, `lib/client-settings.ts` bring-your-own-key plumbing
 

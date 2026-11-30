@@ -6,7 +6,7 @@ An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Tamil Nadu 
 
 **Live link:** _coming soon_
 
-**Status:** the deal engine is built and tested. The sample deal, live voice and quotation are not built yet.
+**Status:** the sample deal works end to end with no keys, from greeting to bilingual quotation. Live voice is not built yet.
 
 ## Run it
 
@@ -20,7 +20,8 @@ Open http://localhost:3000. No API keys and no `.env` file are needed. After cha
 
 ## What works without keys
 
-- The split call screen, language pickers, empty deal card and Settings.
+- **The sample deal.** Press "Try the sample deal" and then whichever talk button is highlighted. The words are scripted; the questions, floor warning, read-back and totals come from the real deal engine. It uses your browser's own Hindi and Tamil voices where it has them, and shows text where it does not.
+- The split call screen, language pickers and Settings.
 - `GET /api/health`, which reports which keys are present (true/false only).
 - Voice routes return `{ "error": "KEY_NOT_SET" }` instead of crashing.
 

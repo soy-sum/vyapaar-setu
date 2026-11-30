@@ -2,16 +2,22 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EMPTY_SETTINGS, loadSettings, saveSettings, settingsHeaders, type ClientSettings } from "@/lib/client-settings";
-import { createDeal } from "@/lib/deal/state";
+import { speak } from "@/lib/call/speech";
+import { useCall } from "@/lib/call/useCall";
+import { canApprove } from "@/lib/deal/state";
+import { buildQuotation, type Quotation } from "@/lib/deal/quotation";
 import type { Party } from "@/lib/deal/types";
 import { LANGUAGES, type LanguageCode } from "@/lib/languages";
+import { SAMPLE_LANGUAGES } from "@/lib/sample-deal/script";
+import { useSampleDeal } from "@/lib/sample-deal/useSampleDeal";
 import { Captions } from "./Captions";
 import { DealCard } from "./DealCard";
 import { FloorNudge } from "./FloorNudge";
 import { KeyBanner, type Mode } from "./KeyBanner";
-import { ReadBack } from "./ReadBack";
+import { ApproveButton, ReadBack } from "./ReadBack";
 import { SettingsPanel } from "./SettingsPanel";
-import { TalkButton } from "./TalkButton";
+import { StatusStrip } from "./StatusStrip";
+import { TalkButton, type TalkState } from "./TalkButton";
 import { WhatsAppMock } from "./WhatsAppMock";
 
 const SIDES: { party: Party; title: string; place: string }[] = [
@@ -23,10 +29,15 @@ export function SplitCallScreen() {
   const [mode, setMode] = useState<Mode>("checking");
   const [settings, setSettings] = useState<ClientSettings>(EMPTY_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [languages, setLanguages] = useState<Record<Party, LanguageCode>>({ seller: "hi-IN", buyer: "ta-IN" });
+  const [chosen, setChosen] = useState<Record<Party, LanguageCode>>({ seller: "hi-IN", buyer: "ta-IN" });
+  const [sampleOn, setSampleOn] = useState(false);
   const [notice, setNotice] = useState<{ party: Party; text: string } | null>(null);
   const [storageBlocked, setStorageBlocked] = useState(false);
-  const [deal] = useState(createDeal);
+  const [quotation, setQuotation] = useState<Quotation | null>(null);
+  const languages = sampleOn ? SAMPLE_LANGUAGES : chosen;
+  const call = useCall(languages, speak);
+  const sample = useSampleDeal(call);
+  const { deal } = call;
   const latestCheck = useRef(0);
 
   const checkMode = useCallback(async (current: ClientSettings) => {
@@ -55,18 +66,51 @@ export function SplitCallScreen() {
     void checkMode(next);
   }
 
+  function startSample() {
+    setNotice(null);
+    setQuotation(null);
+    setSampleOn(true);
+    sample.start();
+  }
+
+  function exitSample() {
+    setQuotation(null);
+    setSampleOn(false);
+    sample.exit();
+  }
+
+  function approve() {
+    setQuotation(buildQuotation(deal, call.confirmedAt ?? Date.now()));
+  }
+
+  function talkState(party: Party): TalkState {
+    const { status } = call;
+    if (status.kind === "listening" && status.party === party) return "listening";
+    if (!sampleOn) return "normal";
+    return sample.nextSide === party ? "next" : "waiting";
+  }
+
+  function talkNote(party: Party): string {
+    if (!sampleOn) return "Hold to talk";
+    return { listening: "Speaking…", next: "Press to play this side", waiting: "Waiting", normal: "" }[talkState(party)];
+  }
+
   function handleTalk(party: Party) {
+    if (sampleOn) {
+      void sample.press(party);
+      return;
+    }
     const text =
       mode === "live"
         ? "Voice is not built yet. It arrives in the next step."
         : mode === "no-key"
-          ? "API key not set. Add keys in Settings to talk."
+          ? "Live voice needs an API key. Add it in Settings, or try the sample deal."
           : "Not connected yet. Please wait a moment or reload.";
     setNotice({ party, text });
   }
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    <div className="flex min-h-dvh flex-col md:h-dvh md:min-h-[42rem]">
       <header className="flex items-center justify-between gap-4 bg-ink px-4 py-3 text-white sm:px-6">
         <div>
           <h1 className="text-xl font-semibold">Vyapaar Setu</h1>
@@ -76,19 +120,25 @@ export function SplitCallScreen() {
           Settings
         </button>
       </header>
-      <KeyBanner mode={mode} onOpenSettings={() => setSettingsOpen(true)} />
+      <KeyBanner
+        mode={mode}
+        sample={sampleOn}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onStartSample={startSample}
+        onExitSample={exitSample}
+      />
       {storageBlocked && (
         <p role="status" className="bg-notice px-4 pb-2 text-sm text-notice-ink sm:px-6">
           This browser blocked storage, so your keys last only until you reload.
         </p>
       )}
 
-      <main className="grid flex-1 grid-cols-1 gap-px bg-line md:grid-cols-2">
+      <main className="grid flex-1 grid-cols-1 gap-px bg-line md:min-h-0 md:grid-cols-2">
         {SIDES.map(({ party, title, place }) => (
           <section
             key={party}
             aria-labelledby={`${party}-title`}
-            className={`flex min-w-0 flex-col gap-4 border-t-4 p-4 sm:p-6 ${
+            className={`flex min-w-0 flex-col gap-3 border-t-4 p-4 sm:px-6 md:min-h-0 ${
               party === "seller" ? "border-seller bg-seller-soft" : "border-buyer bg-buyer-soft"
             }`}
           >
@@ -103,10 +153,12 @@ export function SplitCallScreen() {
                 <span className="sr-only">{title} language</span>
                 <select
                   value={languages[party]}
+                  disabled={sampleOn}
+                  title={sampleOn ? "The sample deal is in Hindi and Tamil" : undefined}
                   onChange={(event) =>
-                    setLanguages((current) => ({ ...current, [party]: event.target.value as LanguageCode }))
+                    setChosen((current) => ({ ...current, [party]: event.target.value as LanguageCode }))
                   }
-                  className="rounded-lg border border-line bg-white px-3 py-2 text-base text-ink"
+                  className="rounded-lg border border-line bg-white px-3 py-2 text-base text-ink disabled:opacity-70"
                 >
                   {LANGUAGES.map(({ code, name, native }) => (
                     <option key={code} value={code}>
@@ -117,26 +169,54 @@ export function SplitCallScreen() {
               </label>
             </div>
 
-            <Captions />
+            <Captions party={party} captions={call.captions[party]} />
+            {party === "seller" && <FloorNudge deal={deal} language={languages.seller} />}
+            <ReadBack deal={deal} party={party} language={languages[party]} />
             {party === "seller" && (
-              <>
-                <FloorNudge />
-                <DealCard deal={deal} />
-              </>
+              <div className="md:min-h-0 md:overflow-y-auto">
+                <DealCard deal={deal} language={languages.seller} />
+              </div>
             )}
-            {party === "buyer" && <WhatsAppMock />}
-            <ReadBack />
 
-            <div>
-              <TalkButton party={party} language={languages[party]} onPress={() => handleTalk(party)} />
-              <p role="status" className="mt-2 min-h-5 text-center text-sm text-muted">
-                {notice?.party === party ? notice.text : ""}
-              </p>
+            <div className="mt-auto shrink-0 pt-1">
+              {party === "seller" && canApprove(deal) ? (
+                <ApproveButton language={languages.seller} onApprove={approve} />
+              ) : (
+                <TalkButton
+                  party={party}
+                  language={languages[party]}
+                  state={talkState(party)}
+                  note={talkNote(party)}
+                  onPress={() => handleTalk(party)}
+                />
+              )}
+              {(call.hint?.party === party || notice?.party === party) && (
+                <p role="status" className="mx-auto mt-2 w-fit rounded-full bg-notice px-4 py-1 text-center text-sm font-semibold text-notice-ink">
+                  {call.hint?.party === party ? call.hint.text : notice?.text}
+                </p>
+              )}
             </div>
           </section>
         ))}
       </main>
 
+      <StatusStrip
+        status={call.status}
+        next={sample.nextSide}
+        finished={sample.finished}
+        silentLanguages={call.silentLanguages}
+        onSkip={sampleOn ? sample.skip : null}
+        onAgree={sampleOn && sample.agreeing ? sample.agree : null}
+      />
+
+      {quotation && (
+        <WhatsAppMock
+          quotation={quotation}
+          transcript={call.transcript}
+          languages={languages}
+          onClose={() => setQuotation(null)}
+        />
+      )}
       {settingsOpen && (
         <SettingsPanel settings={settings} onSave={handleSave} onClose={() => setSettingsOpen(false)} />
       )}
