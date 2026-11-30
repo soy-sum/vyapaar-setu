@@ -4,7 +4,7 @@
 
 Built for the Scaler x Wispr "India Runs on Voice" hackathon.
 
-**Live link:** _coming soon_
+**Live link:** https://vyapaar-setu.onrender.com (free hosting: the first visit after a quiet spell can take a minute)
 
 An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Kolkata speaks Bengali. Vyapaar Setu sits between them on the call. It:
 

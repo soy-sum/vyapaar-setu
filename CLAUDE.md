@@ -2,7 +2,7 @@
 
 **Never commit keys. The app must start without keys.**
 
-The full build spec is `docs/SPEC.md`. Build it chunk by chunk (section 13), one commit per chunk. Done: all six chunks. Left: the live link.
+The full build spec is `docs/SPEC.md`. Build it chunk by chunk (section 13), one commit per chunk. Done: all six chunks. Live link: https://vyapaar-setu.onrender.com (Render free plan, public-repo deploy, so redeploy by hand after a push).
 
 ## Product
 A voice-first web app for cross-language B2B sales calls (Scaler x Wispr "India Runs on Voice" hackathon, Round 2; due 30 Nov 2026, 11:59 pm IST). An MSME electrode manufacturer in Ludhiana (speaks Hindi) negotiates with a new distributor in Kolkata (speaks Bengali). Each speaks their own language. The app:
