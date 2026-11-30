@@ -1,0 +1,12 @@
+# Render Blueprint for the live link. It needs no keys: the sample deal works without them.
+# To turn on live voice, add SARVAM_API_KEY and LLM_API_KEY in the Render dashboard.
+services:
+  - type: web
+    name: vyapaar-setu
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: MAX_TURNS_PER_SESSION
+        value: 40
