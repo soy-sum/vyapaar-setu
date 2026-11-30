@@ -38,9 +38,9 @@ Open http://localhost:3000. No API keys and no `.env` file are needed. After cha
 | `SARVAM_API_KEY` | Speech-to-text and text-to-speech |
 | `SARVAM_STT_MODEL` | Optional. Transcription model (default `saaras:v4`) |
 | `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER` | Optional. Voice model (default `bulbul:v3`) and speaker |
-| `LLM_PROVIDER` | `openai`, `anthropic` or `gemini` |
+| `LLM_PROVIDER` | `gemini`, `openai` or `anthropic`. Optional if the key shows whose it is |
 | `LLM_API_KEY` | Key for that provider |
-| `LLM_MODEL` | Model name for that provider, for example `gemini-3.5-flash-lite` |
+| `LLM_MODEL` | Model name. Optional for Gemini (default `gemini-3.5-flash-lite`) |
 | `MAX_TURNS_PER_SESSION` | Live turns per browser session (default 40) |
 
 Server keys are used first. The LLM provider, key and model are always taken together from one place.

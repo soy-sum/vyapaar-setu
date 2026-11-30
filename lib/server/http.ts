@@ -1,5 +1,6 @@
 import { HEADERS } from "@/lib/headers";
 import { ProviderError, type ProviderErrorCode } from "@/lib/providers/http";
+import { turnOwner } from "./session";
 import { maxTurns, takeTurn } from "./turn-limit";
 
 export function errorResponse(status: number, error: string, message?: string): Response {
@@ -12,15 +13,16 @@ export function errorResponse(status: number, error: string, message?: string): 
 export const keyNotSet = () => errorResponse(401, "KEY_NOT_SET");
 export const badRequest = (message: string) => errorResponse(400, "BAD_REQUEST", message);
 
-/** Returns a response to send back when the session is out of turns, else null. */
+/** Returns a response to send back when this call may not go ahead, else null. */
 export function checkTurnLimit(headers: Headers): Response | null {
-  const session = headers.get(HEADERS.session)?.slice(0, 64) || "anonymous";
+  // Another website must not spend this server's keys through a visitor's browser.
+  if (headers.get("sec-fetch-site") === "cross-site") return errorResponse(403, "FORBIDDEN");
   const turn = headers.get(HEADERS.turn)?.slice(0, 64) || crypto.randomUUID();
-  if (takeTurn(session, turn)) return null;
+  if (takeTurn(turnOwner(headers), turn)) return null;
   return errorResponse(
     429,
     "TURN_LIMIT_REACHED",
-    `This demo session has used its ${maxTurns()} live turns. Open a new tab to start again, or try the sample deal.`,
+    `This demo session has used its ${maxTurns()} live turns. Try the sample deal, which has no limit.`,
   );
 }
 

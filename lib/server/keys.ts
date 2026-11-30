@@ -1,5 +1,5 @@
 import { HEADERS } from "@/lib/headers";
-import { LLM_PROVIDERS, type LlmProviderName } from "@/lib/llm-providers";
+import { DEFAULT_MODELS, LLM_PROVIDERS, providerFromKey, type LlmProviderName } from "@/lib/llm-providers";
 import type { LlmConfig } from "@/lib/providers/llm";
 
 /** Blank values and untouched .env.example placeholders count as not set. */
@@ -14,8 +14,11 @@ function toProvider(value: string | null): LlmProviderName | null {
 }
 
 function toLlm(provider: string | null, apiKey: string | null, model: string | null): LlmConfig | null {
-  const name = toProvider(provider);
-  return name && apiKey && model ? { provider: name, apiKey, model } : null;
+  if (!apiKey) return null;
+  // A provider that was named but not recognised is a mistake to fix, not to guess around.
+  const name = provider ? toProvider(provider) : providerFromKey(apiKey);
+  const chosenModel = model ?? (name && DEFAULT_MODELS[name]);
+  return name && chosenModel ? { provider: name, apiKey, model: chosenModel } : null;
 }
 
 export interface ResolvedKeys {
@@ -23,34 +26,42 @@ export interface ResolvedKeys {
   llm: LlmConfig | null;
 }
 
-/** Env keys first, then the user's own keys from request headers. */
-export function resolveKeys(headers: Headers): ResolvedKeys {
+function fromEnv(): ResolvedKeys {
   const env = process.env;
   return {
-    sarvam: clean(env.SARVAM_API_KEY) ?? clean(headers.get(HEADERS.sarvamKey)),
-    // Provider, key and model are taken together so one source's key is never
-    // sent to the other source's provider.
-    llm:
-      toLlm(clean(env.LLM_PROVIDER), clean(env.LLM_API_KEY), clean(env.LLM_MODEL)) ??
-      toLlm(
-        clean(headers.get(HEADERS.llmProvider)),
-        clean(headers.get(HEADERS.llmKey)),
-        clean(headers.get(HEADERS.llmModel)),
-      ),
+    sarvam: clean(env.SARVAM_API_KEY),
+    llm: toLlm(clean(env.LLM_PROVIDER), clean(env.LLM_API_KEY), clean(env.LLM_MODEL)),
   };
+}
+
+function fromHeaders(headers: Headers): ResolvedKeys {
+  return {
+    sarvam: clean(headers.get(HEADERS.sarvamKey)),
+    llm: toLlm(
+      clean(headers.get(HEADERS.llmProvider)),
+      clean(headers.get(HEADERS.llmKey)),
+      clean(headers.get(HEADERS.llmModel)),
+    ),
+  };
+}
+
+/**
+ * Env keys first, then the user's own keys from request headers. The LLM provider, key and
+ * model are taken together, so one source's key is never sent to the other's provider.
+ */
+export function resolveKeys(headers: Headers): ResolvedKeys {
+  const env = fromEnv();
+  const own = fromHeaders(headers);
+  return { sarvam: env.sarvam ?? own.sarvam, llm: env.llm ?? own.llm };
 }
 
 /** Booleans only: safe to return to the browser. */
 export function keyPresence(headers: Headers) {
-  const env = process.env;
+  const env = fromEnv();
   const keys = resolveKeys(headers);
   return {
-    env: {
-      SARVAM_API_KEY: clean(env.SARVAM_API_KEY) !== null,
-      LLM_PROVIDER: toProvider(clean(env.LLM_PROVIDER)) !== null,
-      LLM_API_KEY: clean(env.LLM_API_KEY) !== null,
-      LLM_MODEL: clean(env.LLM_MODEL) !== null,
-    },
-    available: { sarvam: keys.sarvam !== null, llm: keys.llm !== null },
+    sarvam: keys.sarvam !== null,
+    llm: keys.llm !== null,
+    server: { sarvam: env.sarvam !== null, llm: env.llm !== null },
   };
 }

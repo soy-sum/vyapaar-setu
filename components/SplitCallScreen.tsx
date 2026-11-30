@@ -46,18 +46,27 @@ export function SplitCallScreen() {
   const sample = useSampleDeal(call);
   const live = useLiveCall(call, liveVoice, settings, languages);
   const { deal } = call;
+  const [present, setPresent] = useState({ sarvam: false, llm: false });
+  const [onServer, setOnServer] = useState({ sarvam: false, llm: false });
   const latestCheck = useRef(0);
 
   const checkMode = useCallback(async (current: ClientSettings) => {
     const check = ++latestCheck.current;
     let next: Mode = "offline";
+    let health = { sarvam: false, llm: false, mode: "no_key", server: { sarvam: false, llm: false } };
     try {
       const response = await fetch("/api/health", { headers: settingsHeaders(current) });
-      if (response.ok) next = (await response.json()).mode === "live" ? "live" : "no-key";
+      if (response.ok) {
+        health = await response.json();
+        next = health.mode === "live" ? "live" : "no_key";
+      }
     } catch {
       // Stays "offline".
     }
-    if (check === latestCheck.current) setMode(next);
+    if (check !== latestCheck.current) return;
+    setMode(next);
+    setPresent({ sarvam: health.sarvam, llm: health.llm });
+    setOnServer(health.server);
   }, []);
 
   useEffect(() => {
@@ -118,7 +127,7 @@ export function SplitCallScreen() {
       return;
     }
     const text =
-      mode === "no-key"
+      mode === "no_key"
         ? "Live voice needs an API key. Add it in Settings, or try the sample deal."
         : "Not connected yet. Please wait a moment or reload.";
     setNotice({ party, text });
@@ -191,6 +200,7 @@ export function SplitCallScreen() {
       <KeyBanner
         mode={mode}
         sample={sampleOn}
+        present={present}
         limitReached={live.limitReached}
         onOpenSettings={() => setSettingsOpen(true)}
         onStartSample={startSample}
@@ -300,7 +310,7 @@ export function SplitCallScreen() {
         />
       )}
       {settingsOpen && (
-        <SettingsPanel settings={settings} onSave={handleSave} onClose={() => setSettingsOpen(false)} />
+        <SettingsPanel settings={settings} server={onServer} onSave={handleSave} onClose={() => setSettingsOpen(false)} />
       )}
     </div>
   );

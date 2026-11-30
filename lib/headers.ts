@@ -1,9 +1,8 @@
-/** Header names shared by the browser client and our own API routes. */
+/** Header names shared by the browser client and our own API routes (SPEC 10). */
 export const HEADERS = {
-  sarvamKey: "x-sarvam-api-key",
+  sarvamKey: "x-sarvam-key",
   llmProvider: "x-llm-provider",
-  llmKey: "x-llm-api-key",
+  llmKey: "x-llm-key",
   llmModel: "x-llm-model",
-  session: "x-session-id",
   turn: "x-turn-id",
 } as const;

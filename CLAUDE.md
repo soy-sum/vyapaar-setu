@@ -2,7 +2,7 @@
 
 **Never commit keys. The app must start without keys.**
 
-The full build spec is `docs/SPEC.md`. Build it chunk by chunk (section 13), one commit per chunk. Done: Chunks 1 to 4.
+The full build spec is `docs/SPEC.md`. Build it chunk by chunk (section 13), one commit per chunk. Done: Chunks 1 to 5.
 
 ## Product
 A voice-first web app for cross-language B2B sales calls (Scaler x Wispr "India Runs on Voice" hackathon, Round 2; due 30 Nov 2026, 11:59 pm IST). An MSME electrode manufacturer in Ludhiana (speaks Hindi) negotiates with a new distributor in Kolkata (speaks Bengali). Each speaks their own language. The app:
@@ -30,10 +30,10 @@ Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; n
 
 ## Key handling
 - Server env keys first, then `x-*` request headers (Settings panel, stored in localStorage), else `{ error: "KEY_NOT_SET" }`. See `lib/server/keys.ts`.
-- LLM provider, key and model resolve together from one source.
+- LLM provider, key and model resolve together from one source. A missing provider comes from the key's prefix; never guess one.
 - Keys never reach logs, responses or the client bundle. Client code sends them only to our own API routes.
 - Values starting with `your_` count as not set.
-- Each live turn sends `x-session-id` and `x-turn-id`. Limit: `MAX_TURNS_PER_SESSION` (default 40).
+- Turns are counted by the `vs_session` cookie (set by `/api/health`) and `x-turn-id`. Without the cookie, callers share one allowance per address. Limit: `MAX_TURNS_PER_SESSION` (default 40). Cross-site calls are refused.
 
 ## Folder map
 - `app/` page, layout, styles; `app/api/` has `health`, `stt`, `translate-extract`, `tts`
@@ -44,7 +44,7 @@ Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; n
 - `lib/catalogue.ts` products, prices, floors, aliases
 - `lib/call/` runs a call on screen: `useCall.ts` (captions, transcript, playing engine actions in order) and `speech.ts` (browser voices). `useLiveCall.ts` (push-to-talk turns), `recorder.ts`, `live-voice.ts`, `latency.ts`, `failures.ts` (what each failure offers the user), `loudness.ts`
 - `lib/sample-deal/` keyless guided replay: only words and extractions are scripted, the real engine does the rest
-- `lib/server/` server-only key resolution, turn limit, responses
+- `lib/server/` server-only key resolution, session cookie, turn limit, responses
 - `lib/languages.ts` exactly 6: en, hi, bn, pa, mr, kn; `lib/headers.ts`, `lib/client-settings.ts` bring-your-own-key plumbing
 
 ## Deal engine rules

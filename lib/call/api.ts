@@ -11,26 +11,9 @@ export class ApiError extends Error {
 const TIMEOUT_MS = 10_000;
 const NETWORK_MESSAGE = "Network issue, please try again.";
 
-const SESSION_KEY = "vyapaar-setu.session";
-let memorySession: string | null = null;
-
 // crypto.randomUUID needs HTTPS; a judge may open the app over plain HTTP on a local network.
-function newId(): string {
+export function newId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-export { newId };
-
-function sessionId(): string {
-  try {
-    const saved = sessionStorage.getItem(SESSION_KEY);
-    if (saved) return saved;
-    const created = newId();
-    sessionStorage.setItem(SESSION_KEY, created);
-    return created;
-  } catch {
-    return (memorySession ??= newId());
-  }
 }
 
 export async function callApi<T>(
@@ -50,7 +33,6 @@ export async function callApi<T>(
       signal: timeout.signal,
       headers: {
         ...settingsHeaders(settings),
-        [HEADERS.session]: sessionId(),
         [HEADERS.turn]: turnId,
         ...(form ? {} : { "Content-Type": "application/json" }),
       },

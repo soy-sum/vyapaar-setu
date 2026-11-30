@@ -196,7 +196,7 @@ describe("what the LLM is told", () => {
 describe("routes", () => {
   const keys = { [HEADERS.sarvamKey]: SECRET, [HEADERS.llmProvider]: "openai", [HEADERS.llmKey]: SECRET, [HEADERS.llmModel]: "r" };
   const post = (body: unknown, headers: Record<string, string> = keys) =>
-    new Request("http://localhost/api", { method: "POST", headers: { ...headers, [HEADERS.session]: crypto.randomUUID() }, body: JSON.stringify(body) });
+    new Request("http://localhost/api", { method: "POST", headers: { ...headers, cookie: `vs_session=${crypto.randomUUID().replaceAll("-", "")}` }, body: JSON.stringify(body) });
 
   it("say KEY_NOT_SET without keys, and call nobody", async () => {
     for (const route of [stt, tts, translateExtract]) {
