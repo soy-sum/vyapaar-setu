@@ -113,6 +113,7 @@ export function renderAction(state: DealState, action: Action, language: Languag
     case "deliver":
       return action.translation;
     case "deliver_resolved":
+    case "deliver_corrected":
       return renderRefs(state, action.refs, language);
     case "didnt_catch":
       return action.repeated ? `${t.didntCatch} ${t.moveCloser}` : t.didntCatch;

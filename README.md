@@ -62,7 +62,7 @@ hold to talk -> Sarvam speech-to-text -> one LLM call: translate + extract
              -> ground check -> deal engine -> Sarvam voice to the right side
 ```
 
-- **The LLM never decides a number.** [`lib/deal/ground.ts`](lib/deal/ground.ts) removes any unit that is not in the transcript and asks again when a number is not there. In testing, a real model did invent "per box".
+- **Numbers spoken to the other side are checked against the transcript and corrected from the deal record.** [`lib/deal/ground.ts`](lib/deal/ground.ts) compares every number in the translation with every number in the transcript, in any of our scripts. On a mismatch the LLM gets one retry. If it is still wrong, its sentence is not spoken: Setu says the deal's own values from fixed templates, and shows the LLM's sentence greyed out and tagged. If the deal record cannot cover what was said, Setu asks the speaker to repeat. Units that were not said are removed. Where a transcript spells large numbers only in words, the translation is compared with the deal record, and the read-back confirms it.
 - **The deal engine is plain TypeScript** with no AI in it: [`lib/deal/engine.ts`](lib/deal/engine.ts). Units, floors, conflicts, totals and read-backs are all rules.
 - **Setu's own lines are fixed templates** in six languages: [`lib/i18n/setu-lines.ts`](lib/i18n/setu-lines.ts).
 - **Providers can be swapped** in one place: [`lib/providers/index.ts`](lib/providers/index.ts).

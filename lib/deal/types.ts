@@ -98,6 +98,8 @@ export interface Extraction {
   terms: ExtractedTerms;
   llm_confidence: number;
   notes: string;
+  /** "corrected": the translation's numbers were wrong, so it must not be spoken. */
+  numbers: "checked" | "corrected";
 }
 
 export interface Turn {
@@ -146,6 +148,8 @@ export type MissingField = { lineId: string; field: "product" | "size" | LineFie
 export type Action =
   /** Speak the interpreter's translation to the other side. */
   | { type: "deliver"; to: Party; translation: string }
+  /** Speak the card's values in place of a translation whose numbers were wrong. */
+  | { type: "deliver_corrected"; to: Party; refs: FieldRef[]; original: string }
   /** Speak a held offer, rebuilt from settled deal values so the units are exact. */
   | { type: "deliver_resolved"; to: Party; refs: FieldRef[]; heldTranslations: string[] }
   | { type: "didnt_catch"; to: Party; repeated: boolean }

@@ -56,5 +56,6 @@ export function parseExtraction(raw: unknown): Extraction {
     },
     llm_confidence: Math.min(1, number(data.llm_confidence, 0) ?? 0),
     notes: text(data.notes),
+    numbers: data.numbers === "corrected" ? "corrected" : "checked",
   };
 }

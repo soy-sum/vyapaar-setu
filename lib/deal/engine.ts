@@ -25,12 +25,18 @@ interface Work {
   state: DealState;
   turn: Turn;
   actions: Action[];
+  /** Fields this turn talked about, changed or not. */
+  mentioned: FieldRef[];
+  /** The translation may not be spoken and there is nothing on the card to say instead. */
+  unsayable: boolean;
 }
+
+const newWork = (state: DealState, turn: Turn): Work => ({ state, turn, actions: [], mentioned: [], unsayable: false });
 
 // --- Public API ----------------------------------------------------------------
 
 export function processTurn(previous: DealState, turn: Turn): EngineResult {
-  const work: Work = { state: structuredClone(previous), turn, actions: [] };
+  const work = newWork(structuredClone(previous), turn);
   const { state, actions } = work;
   const { party, extraction } = turn;
   const { intent } = extraction;
@@ -57,6 +63,7 @@ export function processTurn(previous: DealState, turn: Turn): EngineResult {
   } else if (!answer.answered) {
     deliver(work);
   }
+  if (work.unsayable) return didntCatch(previous, party);
   releaseSettled(work);
 
   if (intent === "counter_offer" || intent === "reject") state.closingBy = null;
@@ -95,7 +102,7 @@ export function didntCatch(previous: DealState, party: Party): EngineResult {
 /** The "Close deal" button. */
 export function requestClose(previous: DealState, party: Party): EngineResult {
   const state = structuredClone(previous);
-  const work: Work = { state, turn: closeButtonTurn(party), actions: [] };
+  const work = newWork(state, closeButtonTurn(party));
   if (state.phase !== "negotiating") return { state, actions: [] };
   state.closingBy = party;
   const waitingFor = state.pending[0]?.party;
@@ -182,6 +189,7 @@ function applyItem(work: Work, item: ExtractedItem) {
 
 function applyQuantity(work: Work, line: LineItem, item: ExtractedItem, amount: number) {
   const ref: FieldRef = { lineId: line.id, field: "quantity" };
+  work.mentioned.push(ref);
   const unit = item.quantity_unit ?? settled(line.quantity).value?.unit ?? null;
   dropQuestions(work.state, ref);
   if (!unit) {
@@ -194,6 +202,7 @@ function applyQuantity(work: Work, line: LineItem, item: ExtractedItem, amount: 
 
 function applyPrice(work: Work, line: LineItem, item: ExtractedItem, amount: number, unitChecked = false) {
   const ref: FieldRef = { lineId: line.id, field: "price" };
+  work.mentioned.push(ref);
   const catalogueItem = catalogueFor(line);
   const agreed = settled(line.price).value;
   const unit =
@@ -234,6 +243,7 @@ function applyTerms(work: Work, terms: ExtractedTerms) {
   for (const [term, key] of TERM_KEYS) {
     const value = terms[key];
     if (value === null) continue;
+    work.mentioned.push({ term });
     dropQuestions(work.state, { term });
     setField(work, { term }, value);
   }
@@ -345,8 +355,20 @@ function releaseSettled({ state, actions }: Work) {
   }
 }
 
-function deliver({ turn, actions }: Work) {
+function deliver(work: Work) {
+  const { state, turn, actions } = work;
   if (!turn.extraction.translation) return;
+  if (turn.extraction.numbers === "corrected") {
+    const refs = allRefs(state).filter(
+      (ref) =>
+        work.mentioned.some((entry) => sameRef(entry, ref)) &&
+        getField(state, ref).value !== null &&
+        !["needs_clarification", "conflict"].includes(getField(state, ref).status),
+    );
+    if (refs.length === 0) work.unsayable = true;
+    else actions.push({ type: "deliver_corrected", to: otherParty(turn.party), refs, original: turn.extraction.translation });
+    return;
+  }
   actions.push({ type: "deliver", to: otherParty(turn.party), translation: turn.extraction.translation });
 }
 
@@ -583,7 +605,7 @@ function closeButtonTurn(party: Party): Turn {
     extraction: {
       transcript_clean: "", translation: "", translation_english: "", intent: "close", items: [],
       terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null },
-      llm_confidence: 1, notes: "",
+      llm_confidence: 1, notes: "", numbers: "checked",
     },
   };
 }

@@ -5,7 +5,7 @@ import type { ExtractInput } from "./types";
 
 export const SCRIPT_NAMES: Record<LanguageCode, string> = {
   "en-IN": "English, in Latin letters",
-  "hi-IN": "Hindi, in Devanagari script",
+  "hi-IN": "Hindi, in Devanagari script (हिन्दी), never in Urdu script",
   "bn-IN": "Bengali, in Bengali script",
   "pa-IN": "Punjabi, in Gurmukhi script",
   "mr-IN": "Marathi, in Devanagari script",

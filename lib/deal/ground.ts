@@ -1,7 +1,9 @@
 // Checks what the interpreter claims against what was actually transcribed. The LLM may
 // not add a unit or a number that nobody said: code decides, not the prompt.
 
+import { catalogueNumbersIn } from "@/lib/catalogue";
 import type { LanguageCode } from "@/lib/languages";
+import { hasMultiplier, latinDigits, numbersIn, numbersStated } from "./numbers";
 import type { ExtractedItem, Extraction, PriceUnit, Unit } from "./types";
 
 const edge = (words: string) => `(?<![\\p{L}\\p{M}])(?:${words})(?![\\p{L}\\p{M}])`;
@@ -19,26 +21,6 @@ const UNIT_WORDS: Record<Unit, RegExp> = {
 /** "per", "each" and the ways of saying a rate. */
 const RATE_WORDS = new RegExp(`${edge("per|prati|each|ka rate")}|प्रति|प्रती|हर |প্রতি|ਪ੍ਰਤੀ|ಪ್ರತಿ|/\\s*(?:box|kg)`, "giu");
 
-/** Thousands and fractions in words: "dhai hazaar" cannot be compared digit for digit. */
-const MULTIPLIER_WORDS = new RegExp(
-  `${edge("hundred|thousand|lakh|lac|sau|so|hazaar|hazar|hajar|dhai|sava|sawa|dedh|paune|saadhe|sadhe")}|सौ|हज़ार|हजार|लाख|ढाई|सवा|डेढ़|पौने|साढ़े|শো|শ |হাজার|লাখ|লক্ষ|আড়াই|সোয়া|দেড়|সাড়ে|ਸੌ|ਹਜ਼ਾਰ|ਲੱਖ|ਢਾਈ|ਸਵਾ|शे|हजार|अडीच|ನೂರ|ಸಾವಿರ|ಲಕ್ಷ`, "iu");
-
-const ZEROS = [0x0966, 0x09e6, 0x0a66, 0x0ce6]; // Devanagari, Bengali, Gurmukhi, Kannada
-
-/** Any Indian script's digits as 0-9, so both sides see and hear the same figures. */
-export function latinDigits(text: string): string {
-  return text.replace(/\p{Nd}/gu, (digit) => {
-    const code = digit.codePointAt(0)!;
-    const zero = ZEROS.find((start) => code >= start && code <= start + 9);
-    return zero === undefined ? digit : String(code - zero);
-  });
-}
-
-export function numbersIn(text: string): number[] {
-  const plain = latinDigits(text).replace(/(\d),(?=\d{2,3}(?:\D|$)|\d{2},)/g, "$1");
-  return (plain.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
-}
-
 function count(pattern: RegExp, text: string): number {
   return text.match(pattern)?.length ?? 0;
 }
@@ -52,33 +34,83 @@ function unitCounts(text: string): Record<Unit, number> {
   };
 }
 
-function groundItem(item: ExtractedItem, units: Record<Unit, number>, saysRate: boolean): ExtractedItem {
+/** Every number the speaker may have said, including products and sizes named in words. */
+function saidNumbers(text: string): Set<number> {
+  return new Set([...numbersStated(text), ...catalogueNumbersIn(text)]);
+}
+
+/** Cannot be compared figure by figure: no digits at all, or hundreds and lakhs in words. */
+const onlyInWords = (text: string) => numbersIn(text).length === 0 || hasMultiplier(text);
+
+/** The deal numbers one turn puts on the card. */
+function cardNumbers({ items, terms }: Extraction): number[] {
+  return [...items.flatMap((item) => [item.price, item.quantity]), terms.credit_days, terms.delivery_days].filter(
+    (value): value is number => value !== null,
+  );
+}
+
+function groundItem(item: ExtractedItem, units: Record<Unit, number>, saysRate: boolean, said: Set<number>): ExtractedItem {
   const priceUnit = item.price_unit?.slice(4) as Unit | undefined;
   let keepPrice = priceUnit !== undefined && units[priceUnit] > 0;
   // "300 box, rate 1450": the only "box" belongs to the quantity.
   const shared = item.quantity !== null && item.price !== null && item.quantity_unit === priceUnit;
   if (keepPrice && shared && units[priceUnit!] < 2 && !saysRate) keepPrice = false;
+  // A product or size that was not said is left for the engine to work out or ask about.
+  const code = Number(item.product_code?.match(/\d+/)?.[0]);
   return {
     ...item,
+    product_code: item.product_code && said.has(code) ? item.product_code : null,
+    size_mm: item.size_mm !== null && said.has(item.size_mm) ? item.size_mm : null,
     price_unit: keepPrice ? item.price_unit : null,
     quantity_unit: item.quantity_unit && units[item.quantity_unit] > 0 ? item.quantity_unit : null,
   };
 }
 
-/** Large numbers must be in the transcript, when the transcript writes its numbers as digits. */
-function numbersMatch(items: ExtractedItem[], transcript: string): boolean {
-  const said = numbersIn(transcript);
-  if (said.length === 0 || MULTIPLIER_WORDS.test(transcript)) return true;
-  return items.every((item) =>
-    [item.price, item.quantity].every((value) => value === null || value < 100 || said.includes(value)),
-  );
+/** Were the numbers for the card really said? */
+export function cardNumbersMatch(extraction: Extraction, transcript: string): boolean {
+  const text = latinDigits(transcript.normalize("NFC"));
+  if (onlyInWords(text)) return true;
+  const said = saidNumbers(text);
+  return cardNumbers(extraction).every((value) => said.has(value));
+}
+
+/**
+ * Does the sentence for the other side carry the speaker's own numbers, with none added,
+ * changed or dropped?
+ */
+export function translationKeepsNumbers(extraction: Extraction, transcript: string): boolean {
+  const text = latinDigits(transcript.normalize("NFC"));
+  const inWords = onlyInWords(text);
+  // "Once more" may become "1 বার", so a lone 1 is not evidence either way.
+  const allowed = new Set([...saidNumbers(text), 1]);
+  // Words cannot be read exactly, but the sentence must at least agree with the card.
+  if (inWords) cardNumbers(extraction).forEach((value) => allowed.add(value));
+  if (numbersIn(extraction.translation).some((value) => !allowed.has(value))) return false;
+  const heard = numbersStated(extraction.translation);
+  return inWords || numbersIn(text).every((value) => value === 1 || heard.has(value));
+}
+
+/** Would a sentence built from this turn's card values include every number that was said? */
+function cardCoversNumbers(extraction: Extraction, text: string): boolean {
+  const { items, terms } = extraction;
+  const covered = new Set<number>([
+    1,
+    ...cardNumbers(extraction),
+    ...items.flatMap((item) => [item.size_mm ?? 1, Number(item.product_code?.match(/\d+/)?.[0] ?? 1)]),
+  ]);
+  // "2 weeks" is on the card as 14 days.
+  for (const days of [terms.credit_days, terms.delivery_days]) {
+    if (days !== null) [days / 7, days / 30].forEach((value) => covered.add(value));
+  }
+  return numbersIn(text).every((value) => covered.has(value));
 }
 
 export function groundExtraction(extraction: Extraction, transcript: string): Extraction {
   const text = latinDigits(transcript.normalize("NFC"));
   const units = unitCounts(text);
+  const said = saidNumbers(text);
   const saysRate = count(RATE_WORDS, text) > 0;
-  let items = extraction.items.map((item) => groundItem(item, units, saysRate));
+  let items = extraction.items.map((item) => groundItem(item, units, saysRate, said));
 
   // "Per box." on its own sometimes comes back with no items at all.
   const heard = (Object.keys(units) as Unit[]).filter((unit) => units[unit] > 0);
@@ -89,13 +121,13 @@ export function groundExtraction(extraction: Extraction, transcript: string): Ex
     }];
   }
 
-  return {
-    ...extraction,
-    translation: latinDigits(extraction.translation),
-    items,
-    // A number nobody said means the turn was misread: ask for it again.
-    llm_confidence: numbersMatch(items, text) ? extraction.llm_confidence : Math.min(extraction.llm_confidence, 0.4),
-  };
+  const grounded: Extraction = { ...extraction, translation: latinDigits(extraction.translation), items, numbers: "checked" };
+  const askAgain = { ...grounded, llm_confidence: Math.min(grounded.llm_confidence, 0.4) };
+  // A wrong number on the card cannot be corrected from the card.
+  if (!cardNumbersMatch(grounded, text)) return askAgain;
+  if (translationKeepsNumbers(grounded, text)) return grounded;
+  // The translation is not spoken: the engine says the card's values instead, if they say it all.
+  return cardCoversNumbers(grounded, text) ? { ...grounded, numbers: "corrected" } : askAgain;
 }
 
 const SCRIPT_OF: Record<LanguageCode, string> = {

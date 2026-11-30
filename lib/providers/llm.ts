@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { parseExtraction } from "@/lib/deal/extraction";
-import { groundExtraction, inScript } from "@/lib/deal/ground";
+import { cardNumbersMatch, groundExtraction, inScript, translationKeepsNumbers } from "@/lib/deal/ground";
 import type { Extraction } from "@/lib/deal/types";
 import type { LlmProviderName } from "@/lib/llm-providers";
 import { errorForStatus, postWithFallback, PROVIDER_TIMEOUT_MS, ProviderError } from "./http";
@@ -99,14 +99,27 @@ export class LlmProvider implements DealExtractor {
   constructor(private readonly config: LlmConfig) {}
 
   async extract(input: ExtractInput): Promise<Extraction> {
-    const first = await this.ask(userPrompt(input));
-    if (inScript(first.translation, input.to)) return groundExtraction(first, input.text);
-    // Seen in practice: Hindi written in Urdu script. Ask once more, then give up.
-    const second = await this.ask(
-      `${userPrompt(input)}\n\nYour last translation was in the wrong script. Write it in ${SCRIPT_NAMES[input.to]}.`,
-    );
+    const prompt = userPrompt(input);
+    const first = await this.ask(prompt);
+    const problems = this.problems(first, input);
+    if (problems.length === 0) return groundExtraction(first, input.text);
+    // Seen in practice: Hindi in Urdu script. Ask once more, saying what was wrong.
+    const second = await this.ask(`${prompt}\n\nYour last reply was rejected. ${problems.join(" ")}`);
     if (!inScript(second.translation, input.to)) throw new ProviderError("BAD_RESPONSE");
+    // If its numbers are still wrong, this stops the translation from being spoken.
     return groundExtraction(second, input.text);
+  }
+
+  private problems(reply: Extraction, input: ExtractInput): string[] {
+    return [
+      ...(inScript(reply.translation, input.to) ? [] : [`The translation was in the wrong script. Write it in ${SCRIPT_NAMES[input.to]}.`]),
+      ...(cardNumbersMatch(reply, input.text)
+        ? []
+        : ["The items or terms held a number that is not in the transcript. Record only numbers that were said."]),
+      ...(translationKeepsNumbers(reply, input.text)
+        ? []
+        : ["Keep every number in the translation exactly as spoken, in digits: do not change, drop or add any."]),
+    ];
   }
 
   private async ask(prompt: string): Promise<Extraction> {

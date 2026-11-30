@@ -48,7 +48,7 @@ Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; n
 - `lib/languages.ts` exactly 6: en, hi, bn, pa, mr, kn; `lib/headers.ts`, `lib/client-settings.ts` bring-your-own-key plumbing
 
 ## Deal engine rules
-- The LLM is not trusted: `lib/deal/ground.ts` removes units and flags numbers that are not in the transcript, and rejects translations in the wrong script. It did all three with a real model.
+- The LLM is not trusted: `lib/deal/ground.ts` removes units that are not in the transcript, compares the numbers on the card and in the translation with the transcript (`numbers.ts`), and rejects the wrong script. A translation whose numbers are still wrong after one retry is never spoken: the engine emits `deliver_corrected`, built from the card, or asks again. A real model invented a unit and used the wrong script.
 - Never guess a number, unit, product or size: unclear is asked, and the other side hears nothing until it is clear.
 - All changes go through `processTurn`, `didntCatch` or `requestClose`. They never mutate their input.
 - Floor prices appear only in actions marked `silent` and addressed to the seller.

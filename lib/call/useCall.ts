@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createDeal } from "@/lib/deal/engine";
 import { renderAction } from "@/lib/deal/lines";
-import type { DealState, EngineResult, Party } from "@/lib/deal/types";
+import type { Action, DealState, EngineResult, Party } from "@/lib/deal/types";
 import { SETU_LINES } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
 
 export interface Caption {
   id: number;
-  kind: "own" | "translated" | "setu";
+  /** "rejected": the interpreter's sentence, shown but never spoken. */
+  kind: "own" | "translated" | "setu" | "rejected";
   text: string;
   language: LanguageCode;
 }
@@ -34,6 +35,9 @@ export interface Voice {
   /** Fetches a line's audio early, so it plays without a gap. */
   prepare?: (text: string, language: LanguageCode) => void;
 }
+
+const isDelivery = (action: Action) =>
+  action.type === "deliver" || action.type === "deliver_resolved" || action.type === "deliver_corrected";
 
 interface CallView {
   deal: DealState;
@@ -166,7 +170,7 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
         if (!("silent" in action)) voice.prepare?.(renderAction(result.state, action, languages[action.to]), languages[action.to]);
       }
 
-      const delivered = result.actions.find((action) => action.type === "deliver" || action.type === "deliver_resolved");
+      const delivered = result.actions.find((action) => isDelivery(action));
       if (original) {
         const translated = delivered && renderAction(result.state, delivered, languages[delivered.to]);
         record({ who: speaker, [speaker]: original, ...(delivered && { [delivered.to]: translated }) });
@@ -175,7 +179,8 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
       for (const action of result.actions) {
         if ("silent" in action) continue; // Shown on the seller's screen from the deal itself.
         const text = renderAction(result.state, action, languages[action.to]);
-        if (action.type === "deliver" || action.type === "deliver_resolved") {
+        if (isDelivery(action)) {
+          if (action.type === "deliver_corrected") caption(action.to, "rejected", action.original, languages[action.to]);
           setStatus({ kind: "speaking", to: action.to });
           caption(action.to, "translated", text, languages[action.to]);
           await play(text, languages[action.to], signal);

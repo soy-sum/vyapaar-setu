@@ -26,6 +26,7 @@ const en = {
   dealDone: "Deal confirmed",
   approve: "Approve and send quotation",
   privateNote: "Only you can see this",
+  numbersCorrected: "Numbers corrected",
 };
 
 export type Labels = typeof en;
@@ -53,6 +54,7 @@ const hi: Labels = {
   dealDone: "डील पक्की",
   approve: "मंज़ूर करें और कोटेशन भेजें",
   privateNote: "सिर्फ़ आपको दिख रहा है",
+  numbersCorrected: "संख्या ठीक की गई",
 };
 
 const bn: Labels = {
@@ -78,6 +80,7 @@ const bn: Labels = {
   dealDone: "ডিল পাকা",
   approve: "অনুমোদন করে কোটেশন পাঠান",
   privateNote: "শুধু আপনি দেখতে পাচ্ছেন",
+  numbersCorrected: "সংখ্যা ঠিক করা হয়েছে",
 };
 
 const pa: Labels = {
@@ -103,6 +106,7 @@ const pa: Labels = {
   dealDone: "ਡੀਲ ਪੱਕੀ",
   approve: "ਮਨਜ਼ੂਰ ਕਰੋ ਅਤੇ ਕੋਟੇਸ਼ਨ ਭੇਜੋ",
   privateNote: "ਸਿਰਫ਼ ਤੁਹਾਨੂੰ ਦਿਸ ਰਿਹਾ ਹੈ",
+  numbersCorrected: "ਅੰਕ ਠੀਕ ਕੀਤੇ ਗਏ",
 };
 
 const mr: Labels = {
@@ -128,6 +132,7 @@ const mr: Labels = {
   dealDone: "डील पक्की",
   approve: "मंजूर करा आणि कोटेशन पाठवा",
   privateNote: "फक्त तुम्हालाच दिसत आहे",
+  numbersCorrected: "आकडे दुरुस्त केले",
 };
 
 const kn: Labels = {
@@ -153,6 +158,7 @@ const kn: Labels = {
   dealDone: "ಡೀಲ್ ಖಚಿತ",
   approve: "ಅನುಮೋದಿಸಿ ಕೊಟೇಶನ್ ಕಳುಹಿಸಿ",
   privateNote: "ನಿಮಗೆ ಮಾತ್ರ ಕಾಣುತ್ತದೆ",
+  numbersCorrected: "ಸಂಖ್ಯೆ ಸರಿಪಡಿಸಲಾಗಿದೆ",
 };
 
 export const LABELS: Record<LanguageCode, Labels> = {

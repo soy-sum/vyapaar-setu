@@ -41,7 +41,7 @@ afterEach(() => {
 });
 
 const EXTRACTED = {
-  transcript_clean: "x", translation: "ঠিক আছে", translation_english: "z", intent: "offer",
+  transcript_clean: "x", translation: "ঠিক আছে 1450", translation_english: "z", intent: "offer",
   items: [{ product_code: "E6013", size_mm: 3.15, quantity: null, quantity_unit: null, price: 1450, price_unit: null, raw_number_text: "चौदह सौ पचास" }],
   terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null }, llm_confidence: 0.9, notes: "",
 };
@@ -152,12 +152,30 @@ describe("LLM providers", () => {
     const provider = new LlmProvider({ provider: "openai", apiKey: SECRET, model: "s" });
     expect((await provider.extract(INPUT)).translation).toBe("ঠিক আছে");
     expect(bodyOf(1).messages[1].content).toContain("wrong script");
+    expect(bodyOf(0).messages[1].content).not.toContain("rejected");
     await expect(provider.extract(INPUT)).rejects.toMatchObject({ code: "BAD_RESPONSE" });
+  });
+
+  it("asks again when a spoken number changed, then stops it being spoken", async () => {
+    const reply = (translation: string) => json({ choices: [{ message: { content: JSON.stringify({ ...EXTRACTED, translation }) } }] });
+    const input = { ...INPUT, text: "3.15 का 1410" } as const;
+    EXTRACTED.items[0].price = 1410;
+    replies = [reply("3.15-এর 1400"), reply("3.15-এর 1410"), reply("3.15-এর 1400"), reply("3.15-এর 1400")];
+    const provider = new LlmProvider({ provider: "openai", apiKey: SECRET, model: "v" });
+    try {
+      expect(await provider.extract(input)).toMatchObject({ translation: "3.15-এর 1410", llm_confidence: 0.9 });
+      expect(bodyOf(1).messages[1].content).toContain("exactly as spoken");
+      expect(calls).toHaveLength(2);
+      expect(await provider.extract(input)).toMatchObject({ translation: "3.15-এর 1400", numbers: "corrected", llm_confidence: 0.9 });
+      expect(calls).toHaveLength(4);
+    } finally {
+      EXTRACTED.items[0].price = 1450;
+    }
   });
 
   it("removes a unit the model invented", async () => {
     replies = [json({ choices: [{ message: { content: JSON.stringify({ ...EXTRACTED, items: [{ ...EXTRACTED.items[0], product_code: "6013", price_unit: "per_box" }] }) } }] })];
-    const { items } = await new LlmProvider({ provider: "openai", apiKey: SECRET, model: "u" }).extract(INPUT);
+    const { items } = await new LlmProvider({ provider: "openai", apiKey: SECRET, model: "u" }).extract({ ...INPUT, text: "6013 का 3.15, चौदह सौ पचास" });
     expect(items[0]).toMatchObject({ product_code: "E6013", price: 1450, price_unit: null });
   });
 

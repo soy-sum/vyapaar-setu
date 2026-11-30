@@ -22,7 +22,7 @@ function check(state: DealState, actions: Action[]) {
     }
     if (action.type === "floor_nudge" || action.type === "not_in_catalogue") expect(action.to).toBe("seller");
     // Nothing unclear is ever spoken to the other side.
-    if (action.type === "deliver_resolved") {
+    if (action.type === "deliver_resolved" || action.type === "deliver_corrected") {
       for (const ref of action.refs) expect(["needs_clarification", "conflict"]).not.toContain(getField(state, ref).status);
     }
   }
@@ -77,9 +77,12 @@ it("keeps its promises through hundreds of random conversations", () => {
         const calm = next() < 0.5;
         const intent = calm ? pick(["close", "confirm_yes", "clarification_answer"] as const) : pick(INTENTS);
         const extraction = parseExtraction({
-          intent, items: calm ? items.slice(0, 1) : items, terms: calm ? {} : terms, llm_confidence: 0.9, translation: "T",
+          numbers: (seed * 31 + turn) % 10 === 0 ? "corrected" : "checked", intent, items: calm ? items.slice(0, 1) : items, terms: calm ? {} : terms, llm_confidence: 0.9, translation: "T",
         });
+        const corrected = extraction.numbers === "corrected";
         result = processTurn(state, { id: `t${turn}`, party, at: turn, extraction });
+        // A translation with wrong numbers is never spoken.
+        if (corrected) expect(result.actions.some((action) => action.type === "deliver")).toBe(false);
       }
       try {
         check(result.state, result.actions);

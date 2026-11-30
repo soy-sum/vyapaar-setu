@@ -79,6 +79,15 @@ function includesAlias(text: string, aliases: string[]): boolean {
   });
 }
 
+/** Product codes and sizes named in words ("saath sau terah", "dhai", "আড়াই"), as numbers. */
+export function catalogueNumbersIn(spoken: string): number[] {
+  const text = spoken.normalize("NFC").toLowerCase().replace(/(\d)(?=\p{L})/gu, "$1 ");
+  return [
+    ...(Object.keys(GRADE_ALIASES) as Grade[]).filter((grade) => includesAlias(text, GRADE_ALIASES[grade])).map((grade) => Number(grade.slice(1))),
+    ...Object.keys(SIZE_ALIASES).filter((size) => includesAlias(text, SIZE_ALIASES[size])).map(Number),
+  ];
+}
+
 /** Returns every item that fits what was said. More than one result means "ask which". */
 export function findCatalogueItems(spoken: string): CatalogueItem[] {
   // "3.15mm" -> "3.15 mm", so units stuck to a number still match.

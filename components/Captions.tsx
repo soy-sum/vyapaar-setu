@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import type { Caption } from "@/lib/call/useCall";
 import type { Party } from "@/lib/deal/types";
+import { LABELS } from "@/lib/i18n/labels";
 
 interface Props {
   party: Party;
@@ -41,12 +42,20 @@ export function Captions({ party, captions, large }: Props) {
             className={`max-w-[88%] rounded-2xl px-4 py-2 leading-relaxed ${large && index === captions.length - 1 ? "text-2xl font-semibold ring-4 ring-notice-edge" : "text-lg"} ${
               caption.kind === "own"
                 ? party === "seller" ? "bg-seller text-white" : "bg-buyer text-white"
+                : caption.kind === "rejected"
+                  ? "border border-dashed border-muted bg-page text-muted"
                 : caption.kind === "setu"
                   ? "border border-ink/20 bg-ink text-white"
                   : "border border-line bg-white"
             }`}
           >
             {caption.kind === "setu" && <span className="mb-0.5 block text-xs font-semibold text-white/75" lang="en">Setu</span>}
+            {caption.kind === "rejected" && (
+              <span className="mb-0.5 block text-xs font-semibold">
+                {LABELS[caption.language].numbersCorrected}
+                {caption.language !== "en-IN" && <span lang="en"> · numbers corrected</span>}
+              </span>
+            )}
             {caption.text}
           </p>
         </li>
