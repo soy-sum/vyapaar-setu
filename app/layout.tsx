@@ -14,7 +14,7 @@ import "@fontsource/noto-sans-kannada/600.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Vyapaar Setu",
+  title: "Vyapaar Setu: one deal, two languages",
   description: "Voice-first sales calls across Indian languages.",
 };
 

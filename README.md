@@ -1,14 +1,19 @@
 # Vyapaar Setu
 
-A voice-first web app for cross-language B2B sales calls, built for the Scaler x Wispr "India Runs on Voice" hackathon.
+**Two businesses, two languages, one deal with every number agreed.**
 
-An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Kolkata speaks Bengali. Vyapaar Setu will interpret each turn, fill a live deal card, catch ambiguities, privately warn the seller about offers below the floor price, read the final terms back to both sides, and produce a bilingual quotation.
+Built for the Scaler x Wispr "India Runs on Voice" hackathon.
 
 **Live link:** _coming soon_
 
-**Status:** the sample deal works end to end with no keys, from greeting to bilingual quotation. Live voice works with a Sarvam key and an LLM key.
+An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Kolkata speaks Bengali. Vyapaar Setu sits between them on the call. It:
 
-**Languages:** English, Hindi, Bengali, Punjabi, Marathi and Kannada. The Punjabi, Marathi and Kannada wording still needs native-speaker review.
+- interprets every turn by voice, in the first person;
+- fills a live deal card as they talk;
+- asks when a number has no unit ("per box or per kg?") and holds the offer back until it is clear;
+- privately warns the seller when an offer is below his floor price;
+- reads the final terms back to each side in their own language, and needs a yes from both;
+- ends with the quotation already made, in both languages, shown in a WhatsApp preview.
 
 ## Run it
 
@@ -18,32 +23,57 @@ With Docker running:
 docker compose up
 ```
 
-Open http://localhost:3000. No API keys and no `.env` file are needed. After changing code or pulling updates, use `docker compose up --build`.
+Open http://localhost:3000. **No API keys and no `.env` file are needed.** After changing code or pulling updates, use `docker compose up --build`.
 
-## What works without keys
+## Try it in two minutes, without keys
 
-- **The sample deal.** Press "Try the sample deal" and then whichever talk button is highlighted. The words are scripted; the questions, floor warning, read-back and totals come from the real deal engine. It uses your browser's own Hindi and Bengali voices where it has them, and shows text where it does not.
-- The split call screen, language pickers and Settings.
-- `GET /api/health`, which reports which keys are present (true/false only).
-- Voice routes return `{ "error": "KEY_NOT_SET" }` instead of crashing.
+1. Select **Try the sample deal**.
+2. Press whichever talk button is highlighted: **Space** for the seller, **Enter** for the buyer.
+3. Watch for the amber price with no unit, the private floor warning, the "didn't catch that" turn, the read-back and the quotation. The total is ₹8,56,680.
 
-## Add keys
+The words are scripted. Every question, warning, read-back and total comes from the real deal engine. It uses your browser's own Hindi and Bengali voices where it has them, and shows text where it does not.
 
-**In the app:** open Settings and paste your keys. They stay in your browser's localStorage and are sent only to this app's own API routes.
+Without keys you also get the full screen, the language pickers, Settings, and `GET /api/health`, which says which keys are present (true or false only). Live voice says clearly that a key is needed.
 
-**On the server:** copy `.env.example` to `.env`, fill it in, and restart with `docker compose up`.
+## Use live voice
+
+You need a [Sarvam](https://www.sarvam.ai) key and an LLM key (Gemini is the one we tested).
+
+**In the app:** open Settings and paste both. They stay in your browser and go only to this app's own server, which passes them to Sarvam and your LLM provider.
+
+**On the server:** copy `.env.example` to `.env`, fill it in, and restart with `docker compose up`. Server keys are used first.
 
 | Variable | Purpose |
 |---|---|
 | `SARVAM_API_KEY` | Speech-to-text and text-to-speech |
-| `SARVAM_STT_MODEL` | Optional. Transcription model (default `saaras:v4`) |
-| `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER` | Optional. Voice model (default `bulbul:v3`) and speaker |
+| `LLM_API_KEY` | Key for Gemini, OpenAI or Anthropic |
 | `LLM_PROVIDER` | `gemini`, `openai` or `anthropic`. Optional if the key shows whose it is |
-| `LLM_API_KEY` | Key for that provider |
-| `LLM_MODEL` | Model name. Optional for Gemini (default `gemini-3.5-flash-lite`) |
+| `LLM_MODEL` | Optional for Gemini (default `gemini-3.5-flash-lite`) |
+| `SARVAM_STT_MODEL` | Optional (default `saaras:v4`) |
+| `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER` | Optional (default `bulbul:v3` and its own speaker) |
 | `MAX_TURNS_PER_SESSION` | Live turns per browser session (default 40) |
 
-Server keys are used first. The LLM provider, key and model are always taken together from one place.
+Then select **Start call**, allow the microphone, and have each side say yes (or select **Start**). **Hold** a talk button while you speak, or tap to start and tap to send. Space talks for the seller and Enter for the buyer. The microphone needs `localhost` or an `https://` address.
+
+## How it works
+
+```
+hold to talk -> Sarvam speech-to-text -> one LLM call: translate + extract
+             -> ground check -> deal engine -> Sarvam voice to the right side
+```
+
+- **The LLM never decides a number.** [`lib/deal/ground.ts`](lib/deal/ground.ts) removes any unit that is not in the transcript and asks again when a number is not there. In testing, a real model did invent "per box".
+- **The deal engine is plain TypeScript** with no AI in it: [`lib/deal/engine.ts`](lib/deal/engine.ts). Units, floors, conflicts, totals and read-backs are all rules.
+- **Setu's own lines are fixed templates** in six languages: [`lib/i18n/setu-lines.ts`](lib/i18n/setu-lines.ts).
+- **Providers can be swapped** in one place: [`lib/providers/index.ts`](lib/providers/index.ts).
+
+**Languages:** English, Hindi, Bengali, Punjabi, Marathi and Kannada. Hindi and Bengali are the demo pair. The Punjabi, Marathi and Kannada wording still needs a native speaker's review.
+
+## Limits of this prototype
+
+- One screen shared by both sides; no phone calls and no real WhatsApp message.
+- Deal state lives in the browser until the page is reloaded.
+- The turn limit is a simple cost guard kept in memory, not abuse protection.
 
 ## Develop
 
@@ -54,4 +84,4 @@ npm test
 npm run sarvam:check   # with keys in .env: one real Sarvam call
 ```
 
-Needs Node 20.9 or newer. Built with Next.js, TypeScript and Tailwind CSS. Noto Sans fonts are bundled.
+Needs Node 20.18.1 or newer. Built with Next.js, TypeScript and Tailwind CSS. Noto fonts are bundled, so nothing loads from the internet except the voice and LLM calls.

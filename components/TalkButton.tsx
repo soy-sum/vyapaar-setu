@@ -55,6 +55,8 @@ export function TalkButton({ party, language, state, note, onPress, hold }: Prop
 
   function handleUp(event: PointerEvent<HTMLButtonElement>) {
     if (!hold || pressedAt.current === null) return;
+    // So Space and Enter go back to meaning seller and buyer after a mouse press.
+    event.currentTarget.blur();
     const tapped = event.type === "pointerup" && event.timeStamp - pressedAt.current < TAP_MS;
     pressedAt.current = null;
     if (!tapped) hold.stop();
@@ -72,6 +74,7 @@ export function TalkButton({ party, language, state, note, onPress, hold }: Prop
       onContextMenu={(event) => hold && event.preventDefault()}
       onClick={(event) => {
         if (!hold) {
+          if (event.detail > 0) event.currentTarget.blur();
           if (usable) onPress();
         } else if (event.detail === 0) {
           toggle(); // Space or Enter.

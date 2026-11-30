@@ -8,7 +8,9 @@ import { useCall } from "@/lib/call/useCall";
 import { canApprove } from "@/lib/deal/state";
 import { buildQuotation, type Quotation } from "@/lib/deal/quotation";
 import type { Party } from "@/lib/deal/types";
-import { LANGUAGES, type LanguageCode } from "@/lib/languages";
+import { TALK_KEYS, useTalkKeys } from "@/lib/call/useTalkKeys";
+import { NEEDS_NATIVE_REVIEW } from "@/lib/i18n/setu-lines";
+import { getLanguage, LANGUAGES, type LanguageCode } from "@/lib/languages";
 import { SAMPLE_LANGUAGES } from "@/lib/sample-deal/script";
 import { useSampleDeal } from "@/lib/sample-deal/useSampleDeal";
 import { Captions } from "./Captions";
@@ -111,9 +113,9 @@ export function SplitCallScreen() {
   }
 
   function talkNote(party: Party): string {
-    if (live.inCall) return { listening: "Release to send", next: "", waiting: "Waiting", normal: "Hold to talk, or tap" }[talkState(party)];
+    if (live.inCall) return { listening: "Release to send", next: "", waiting: "Waiting", normal: `Hold to talk, or hold ${TALK_KEYS[party].label}` }[talkState(party)];
     if (!sampleOn) return mode === "live" ? "Press to start the call" : "Hold to talk";
-    return { listening: "Speaking…", next: "Press to play this side", waiting: "Waiting", normal: "" }[talkState(party)];
+    return { listening: "Speaking…", next: `Press to play this side (${TALK_KEYS[party].label})`, waiting: "Waiting", normal: "" }[talkState(party)];
   }
 
   function handleTalk(party: Party) {
@@ -132,6 +134,20 @@ export function SplitCallScreen() {
         : "Not connected yet. Please wait a moment or reload.";
     setNotice({ party, text });
   }
+
+  function chooseLanguage(party: Party, language: LanguageCode) {
+    setChosen((current) => ({ ...current, [party]: language }));
+    if (live.inCall) call.setHint({ party, text: `Setu now listens and speaks in ${getLanguage(language).name} here` });
+  }
+
+  useTalkKeys({
+    enabled: (sampleOn || live.inCall) && !settingsOpen && quotation === null,
+    down: (party) => {
+      if (sampleOn) handleTalk(party);
+      else if (talkState(party) === "normal" && !(party === "seller" && canApprove(deal))) void live.beginRecording(party);
+    },
+    up: (party) => live.endRecording(party),
+  });
 
   function problemActions(): ToastAction[] {
     const trySample = { label: "Try the sample deal", onClick: startSample };
@@ -234,9 +250,7 @@ export function SplitCallScreen() {
                   value={languages[party]}
                   disabled={sampleOn || live.busy || live.recording !== null}
                   title={sampleOn ? "The sample deal is in Hindi and Bengali" : undefined}
-                  onChange={(event) =>
-                    setChosen((current) => ({ ...current, [party]: event.target.value as LanguageCode }))
-                  }
+                  onChange={(event) => chooseLanguage(party, event.target.value as LanguageCode)}
                   className="rounded-lg border border-line bg-white px-3 py-2 text-base text-ink disabled:opacity-70"
                 >
                   {LANGUAGES.map(({ code, name, native }) => (
@@ -245,6 +259,9 @@ export function SplitCallScreen() {
                     </option>
                   ))}
                 </select>
+                {NEEDS_NATIVE_REVIEW.includes(languages[party]) && (
+                  <span className="mt-1 block text-right text-xs">Best effort: wording not yet checked</span>
+                )}
               </label>
             </div>
 
