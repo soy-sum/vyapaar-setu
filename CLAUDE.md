@@ -5,7 +5,7 @@
 The full build spec is `docs/SPEC.md`. Build it chunk by chunk (section 13), one commit per chunk. Done: Chunks 1 and 2.
 
 ## Product
-A voice-first web app for cross-language B2B sales calls (Scaler x Wispr "India Runs on Voice" hackathon, Round 2; due 30 Nov 2026, 11:59 pm IST). An MSME electrode manufacturer in Ludhiana (speaks Hindi) negotiates with a new distributor in Tamil Nadu (speaks Tamil). Each speaks their own language. The app:
+A voice-first web app for cross-language B2B sales calls (Scaler x Wispr "India Runs on Voice" hackathon, Round 2; due 30 Nov 2026, 11:59 pm IST). An MSME electrode manufacturer in Ludhiana (speaks Hindi) negotiates with a new distributor in Kolkata (speaks Bengali). Each speaks their own language. The app:
 - interprets every turn by voice;
 - fills a live deal card: product, size, quantity, unit, price, credit days, freight, delivery;
 - catches ambiguities ("per box or per kg?");
@@ -23,7 +23,10 @@ Prototype format: one screen split in two (seller left, buyer right), a push-to-
 5. All code written during the hackathon (300+ lines of our own). No large starter templates.
 
 ## Stack
-Next.js (App Router), TypeScript, Tailwind CSS, Node 20. Multi-stage Dockerfile and docker-compose.yml. Noto Sans, Devanagari and Tamil bundled with @fontsource. No database: deal state lives in the browser session.
+Next.js (App Router), TypeScript, Tailwind CSS, Node 20. Multi-stage Dockerfile and docker-compose.yml. Noto Sans, Devanagari, Bengali, Gurmukhi and Kannada bundled with @fontsource. No database: deal state lives in the browser session.
+
+## Speech-to-text
+Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; never use a deprecated model.
 
 ## Key handling
 - Server env keys first, then `x-*` request headers (Settings panel, stored in localStorage), else `{ error: "KEY_NOT_SET" }`. See `lib/server/keys.ts`.
@@ -36,18 +39,19 @@ Next.js (App Router), TypeScript, Tailwind CSS, Node 20. Multi-stage Dockerfile 
 - `app/` page, layout, styles; `app/api/` has `health`, `stt`, `translate-extract`, `tts`
 - `components/` UI. recording in TalkButton comes with live mode
 - `lib/providers/` `SpeechToText`, `Translator`, `TextToSpeech`, `DealExtractor` interfaces; Sarvam and LLM stubs; `index.ts` is the only place that picks a provider
-- `lib/deal/` deterministic deal engine, pure TypeScript with no APIs: `engine.ts` (rules), `state.ts`, `types.ts`, `pricing.ts` (units, floors, totals), `lines.ts` (fixed Hindi/Tamil/English wording), `labels.ts` (screen labels), `quotation.ts`, `extraction.ts` (makes LLM output safe), `format.ts`
+- `lib/deal/` deterministic deal engine, pure TypeScript with no APIs: `engine.ts` (rules), `state.ts`, `types.ts`, `pricing.ts` (units, floors, totals), `lines.ts` (puts actions into words), `quotation.ts`, `extraction.ts` (makes LLM output safe), `format.ts`
+- `lib/i18n/` `setu-lines.ts` (every Setu line in 6 languages) and `labels.ts` (screen labels). Hindi and Bengali must match `docs/SPEC.md`; Punjabi, Marathi and Kannada need native-speaker review
 - `lib/catalogue.ts` products, prices, floors, aliases
 - `lib/call/` runs a call on screen: `useCall.ts` (captions, transcript, playing engine actions in order) and `speech.ts` (browser voices). Live mode must use the same `useCall`
 - `lib/sample-deal/` keyless guided replay: only words and extractions are scripted, the real engine does the rest
 - `lib/server/` server-only key resolution, turn limit, responses
-- `lib/languages.ts` supported languages; `lib/headers.ts`, `lib/client-settings.ts` bring-your-own-key plumbing
+- `lib/languages.ts` exactly 6: en, hi, bn, pa, mr, kn; `lib/headers.ts`, `lib/client-settings.ts` bring-your-own-key plumbing
 
 ## Deal engine rules
 - Never guess a number, unit, product or size: unclear is asked, and the other side hears nothing until it is clear.
 - All changes go through `processTurn`, `didntCatch` or `requestClose`. They never mutate their input.
 - Floor prices appear only in actions marked `silent` and addressed to the seller.
-- Final numbers are spoken from templates in `lines.ts`, never from the LLM.
+- Final numbers are spoken from templates in `lib/i18n/setu-lines.ts`, never from the LLM.
 
 ## Check before every commit (commit only if it passes)
 `npm test` and `npm run build`, then with no `.env`: `docker compose up --build` and open http://localhost:3000.

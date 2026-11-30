@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { TranscriptEntry } from "@/lib/call/useCall";
-import { formatINR, formatNumber } from "@/lib/deal/format";
-import { labelsFor } from "@/lib/deal/labels";
-import { phrasesFor } from "@/lib/deal/lines";
+import { formatINR } from "@/lib/deal/format";
+import { LABELS } from "@/lib/i18n/labels";
+import { renderTerm, renderValue } from "@/lib/deal/lines";
 import { BUYER_NAME, SELLER_NAME, type Quotation } from "@/lib/deal/quotation";
 import type { Party } from "@/lib/deal/types";
-import { htmlLang, type LanguageCode } from "@/lib/languages";
+import { fill } from "@/lib/i18n/setu-lines";
+import type { LanguageCode } from "@/lib/languages";
 
 interface Props {
   quotation: Quotation;
@@ -18,7 +19,7 @@ interface Props {
 
 // Latin digits everywhere, so both sides read the same figures.
 function dateParts(at: number, language: LanguageCode) {
-  const locale = `${htmlLang(language)}-u-nu-latn`;
+  const locale = `${language}-u-nu-latn`;
   return {
     date: new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric" }).format(at),
     time: new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" }).format(at),
@@ -31,13 +32,12 @@ function QuotationBubble({ quotation, language, sent, onTranscript }: {
   sent: boolean;
   onTranscript: () => void;
 }) {
-  const labels = labelsFor(language);
-  const t = phrasesFor(language);
+  const labels = LABELS[language];
   const { date, time } = dateParts(quotation.confirmedAt, language);
   const row = "flex justify-between gap-3 py-0.5";
 
   return (
-    <article lang={htmlLang(language)} className={`w-[94%] rounded-xl p-3 text-sm shadow-sm ${sent ? "ml-auto bg-[#d9fdd3]" : "mr-auto bg-white"}`}>
+    <article lang={language} className={`w-[94%] rounded-xl p-3 text-sm shadow-sm ${sent ? "ml-auto bg-[#d9fdd3]" : "mr-auto bg-white"}`}>
       <p className="font-semibold text-[#0b6b57]">{SELLER_NAME}</p>
       <div className="mt-1 flex flex-wrap justify-between gap-x-3">
         <h3 className="text-base font-semibold">{labels.quotation} {quotation.number}</h3>
@@ -54,7 +54,7 @@ function QuotationBubble({ quotation, language, sent, onTranscript }: {
               <span className="tabular-nums">{formatINR(line.amount)}</span>
             </div>
             <div className="tabular-nums">
-              {formatNumber(line.quantity.amount)} {t.units[line.quantity.unit!]} × {t.price(formatINR(line.price.amount), line.price.unit!)}
+              {renderValue({ lineId: "", field: "quantity" }, line.quantity, language)} × {renderValue({ lineId: "", field: "price" }, line.price, language)}
             </div>
           </li>
         ))}
@@ -67,12 +67,12 @@ function QuotationBubble({ quotation, language, sent, onTranscript }: {
       </dl>
 
       <ul className="mt-2 border-t border-ink/15 pt-2">
-        <li>{t.credit(formatNumber(quotation.creditDays))}</li>
-        <li>{t.freight[quotation.freightPaidBy]}</li>
-        <li>{t.delivery(formatNumber(quotation.deliveryDays))}</li>
+        <li>{renderTerm("creditDays", quotation.creditDays, language)}</li>
+        <li>{renderTerm("freightPaidBy", quotation.freightPaidBy, language)}</li>
+        <li>{renderTerm("deliveryDays", quotation.deliveryDays, language)}</li>
       </ul>
 
-      <p className="mt-2 text-xs text-muted">{labels.confirmedAt(time)}</p>
+      <p className="mt-2 text-xs text-muted">{fill(labels.confirmedAt, { time })}</p>
       <div className="mt-1 flex items-end justify-between gap-3">
         <button type="button" onClick={onTranscript} className="text-left font-semibold text-[#075e54] underline">{labels.transcript}</button>
         <span className="shrink-0 text-xs text-muted">{time}{sent && " ✓✓"}</span>
@@ -98,8 +98,8 @@ function Transcript({ entries, languages, onClose }: Pick<Props, "languages" | "
         {entries.map((entry) => (
           <li key={entry.id} className="grid gap-x-4 gap-y-1 py-2 sm:grid-cols-[4rem_1fr_1fr]">
             <span className={`text-sm font-semibold ${entry.who === "seller" ? "text-seller" : entry.who === "buyer" ? "text-buyer" : "text-muted"}`}>{WHO[entry.who]}</span>
-            <p lang={htmlLang(languages.seller)}>{entry.seller}</p>
-            <p lang={htmlLang(languages.buyer)}>{entry.buyer}</p>
+            <p lang={languages.seller}>{entry.seller}</p>
+            <p lang={languages.buyer}>{entry.buyer}</p>
           </li>
         ))}
       </ol>

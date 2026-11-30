@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { LANGUAGES } from "@/lib/languages";
 import { createDeal, didntCatch, processTurn, requestClose } from "./engine";
 import { parseExtraction } from "./extraction";
 import { formatINR, formatNumber } from "./format";
@@ -94,7 +96,7 @@ describe("the full SPEC section 4 negotiation", () => {
     actions = c.seller("clarification_answer", [{ price_unit: "per_box" }]);
     expect(types(actions)).toEqual(["deliver_resolved"]);
     expect(actions[0].to).toBe("buyer");
-    expect(renderAction(c.state, actions[0], "ta-IN")).toBe("2.5 mm பெட்டிக்கு ₹1,500, 3.15 mm பெட்டிக்கு ₹1,450.");
+    expect(renderAction(c.state, actions[0], "bn-IN")).toBe("2.5 mm প্রতি বক্স ₹1,500, 3.15 mm প্রতি বক্স ₹1,450।");
 
     actions = c.buyer("counter_offer", [{ size_mm: 3.15, ...box(1380) }], { credit_days: 45 });
     expect(types(actions).sort()).toEqual(["deliver", "floor_nudge"]);
@@ -124,11 +126,20 @@ describe("the full SPEC section 4 negotiation", () => {
 
   it("reads back the exact terms in each language", () => {
     const { state } = readBackDone();
-    expect(renderReadBack(state, "hi-IN")).toBe(
-      "फाइनल शर्तें: E6013 2.5 mm, 300 बॉक्स, ₹1,480 प्रति बॉक्स; E6013 3.15 mm, 200 बॉक्स, ₹1,410 प्रति बॉक्स। कुल ₹7,26,000, GST 18% अलग। क्रेडिट 30 दिन, भाड़ा खरीदार देगा, डिलीवरी 7 दिन में। पक्का?",
-    );
-    expect(renderReadBack(state, "ta-IN")).toContain("மொத்தம் ₹7,26,000, GST 18% தனி");
-    expect(renderReadBack(state, "bn-IN")).toContain("freight paid by the buyer");
+    // SPEC 6.5, word for word. The buyer pays freight here, so "your side" is the buyer.
+    const spec = readFileSync("docs/SPEC.md", "utf8");
+    const hindi = renderReadBack(state, "hi-IN", "buyer");
+    const bengali = renderReadBack(state, "bn-IN", "buyer");
+    expect(spec).toContain(`"${hindi}"`);
+    expect(spec).toContain(`"${bengali}"`);
+    // The seller must not be told that he pays.
+    expect(renderReadBack(state, "hi-IN", "seller")).toBe(hindi.replace("आपकी तरफ़ से", "खरीदार की तरफ़ से"));
+    for (const { code } of LANGUAGES) {
+      const text = renderReadBack(state, code, "seller");
+      for (const part of ["E6013 2.5 mm", "300", "₹1,480", "E6013 3.15 mm", "200", "₹1,410", "₹7,26,000", "18%", "30", "7"]) {
+        expect(text).toContain(part);
+      }
+    }
   });
 
   it("never changes the state it was given", () => {
@@ -171,7 +182,7 @@ describe("unit ambiguity", () => {
     const c = call();
     c.seller("offer", [{ ...B, price: 1450 }], { credit_days: 15 });
     const [action] = c.seller("clarification_answer", [{ price_unit: "per_box" }]);
-    expect(renderAction(c.state, action, "en-IN")).toBe("E6013 3.15 mm at ₹1,450 per box, Credit 15 days.");
+    expect(renderAction(c.state, action, "en-IN")).toBe("E6013 3.15 mm at ₹1,450 per box, credit 15 days.");
   });
 
   it("a fresh price with a unit replaces the open question", () => {

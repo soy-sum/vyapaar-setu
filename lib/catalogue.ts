@@ -22,12 +22,12 @@ const GRADE_ALIASES: Record<Grade, string[]> = {
   E6013: [
     "E6013", "6013", "E 6013", "sixty thirteen", "six zero one three",
     "saath sau terah", "saath terah", "साठ सौ तेरह", "साठ तेरह",
-    "arubathu pathimoonru", "அறுபது பதிமூன்று", "ஆறு பூஜ்யம் ஒன்று மூன்று",
+    "shat tero", "ষাট তেরো", "ছয় শূন্য এক তিন",
   ],
   E7018: [
     "E7018", "7018", "E 7018", "seventy eighteen", "seven zero one eight", "low hydrogen",
     "sattar sau atharah", "sattar atharah", "सत्तर सौ अठारह", "सत्तर अठारह",
-    "ezhubathu pathinettu", "எழுபது பதினெட்டு", "ஏழு பூஜ்யம் ஒன்று எட்டு",
+    "sottor atharo", "সত্তর আঠারো", "সাত শূন্য এক আট",
   ],
 };
 
@@ -35,12 +35,12 @@ const SIZE_ALIASES: Record<string, string[]> = {
   "2.5": [
     "2.5", "2.5 mm", "two point five", "dhai", "dhai mm", "do point paanch",
     "ढाई", "दो पॉइंट पाँच",
-    "irandarai", "இரண்டரை", "இரண்டு புள்ளி ஐந்து",
+    "arai", "আড়াই", "দুই পয়েন্ট পাঁচ",
   ],
   "3.15": [
     "3.15", "3.15 mm", "three point one five", "teen point ek paanch",
     "teen point pandrah", "तीन पॉइंट एक पाँच", "तीन पॉइंट पंद्रह",
-    "moonru pulli onru ainthu", "மூன்று புள்ளி ஒன்று ஐந்து",
+    "tin point ek panch", "তিন পয়েন্ট এক পাঁচ", "তিন পয়েন্ট পনেরো",
   ],
 };
 
@@ -72,7 +72,8 @@ export const CATALOGUE: CatalogueItem[] = [
 
 function includesAlias(text: string, aliases: string[]): boolean {
   return aliases.some((alias) => {
-    const escaped = alias.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // NFC on both sides: Indic letters such as ড় have two spellings.
+    const escaped = alias.normalize("NFC").toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     // Word edges that also work for Indic scripts, where \b does not.
     return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escaped}(?![\\p{L}\\p{M}\\p{N}])`, "u").test(text);
   });

@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createDeal } from "@/lib/deal/engine";
-import { phrasesFor, renderAction } from "@/lib/deal/lines";
+import { renderAction } from "@/lib/deal/lines";
 import type { DealState, EngineResult, Party } from "@/lib/deal/types";
+import { SETU_LINES } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
 
 export interface Caption {
@@ -115,7 +116,7 @@ export function useCall(languages: Record<Party, LanguageCode>, speak: Speak) {
 
   const greet = useCallback(
     async (signal: AbortSignal) => {
-      const greeting = (party: Party) => phrasesFor(languages[party]).greeting;
+      const greeting = (party: Party) => SETU_LINES[languages[party]].greeting;
       // Both sides see the AI disclosure at once, even if the spoken greeting is skipped.
       for (const party of ["seller", "buyer"] as const) caption(party, "setu", greeting(party), languages[party]);
       record({ who: "setu", seller: greeting("seller"), buyer: greeting("buyer") });

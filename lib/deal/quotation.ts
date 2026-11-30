@@ -4,7 +4,7 @@ import { canApprove } from "./state";
 import type { DealState, FreightPayer, GstMode, Price, Quantity } from "./types";
 
 export const SELLER_NAME = "Rakesh Electrodes, Ludhiana";
-export const BUYER_NAME = "Murugan, Coimbatore";
+export const BUYER_NAME = "Subhash, Kolkata";
 
 export interface Quotation extends Totals {
   number: string;

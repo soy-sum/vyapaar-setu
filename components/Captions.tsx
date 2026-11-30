@@ -3,7 +3,6 @@
 import { useEffect, useRef } from "react";
 import type { Caption } from "@/lib/call/useCall";
 import type { Party } from "@/lib/deal/types";
-import { htmlLang } from "@/lib/languages";
 
 export function Captions({ party, captions }: { party: Party; captions: Caption[] }) {
   const list = useRef<HTMLOListElement>(null);
@@ -31,7 +30,7 @@ export function Captions({ party, captions }: { party: Party; captions: Caption[
       {captions.map((caption) => (
         <li key={caption.id} className={`flex ${caption.kind === "own" ? "justify-end" : "justify-start"}`}>
           <p
-            lang={htmlLang(caption.language)}
+            lang={caption.language}
             className={`max-w-[88%] rounded-2xl px-4 py-2 text-lg leading-relaxed ${
               caption.kind === "own"
                 ? party === "seller" ? "bg-seller text-white" : "bg-buyer text-white"

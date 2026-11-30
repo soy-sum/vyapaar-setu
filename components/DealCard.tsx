@@ -1,10 +1,11 @@
 import { formatINR } from "@/lib/deal/format";
-import { labelsFor } from "@/lib/deal/labels";
-import { lineLabel, phrasesFor, renderValue } from "@/lib/deal/lines";
+import { LABELS } from "@/lib/i18n/labels";
+import { lineLabel, renderValue } from "@/lib/deal/lines";
 import { computeTotals, lineTotal } from "@/lib/deal/pricing";
 import { priceHistory, TERM_NAMES } from "@/lib/deal/state";
 import type { DealField, DealState, FieldRef, FieldStatus, FieldValue, Price } from "@/lib/deal/types";
-import { htmlLang, type LanguageCode } from "@/lib/languages";
+import { SETU_LINES } from "@/lib/i18n/setu-lines";
+import type { LanguageCode } from "@/lib/languages";
 
 const TONES: Record<FieldStatus, string> = {
   empty: "",
@@ -32,7 +33,7 @@ function Field({ label, refTo, field, language }: {
       <dd className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-semibold tabular-nums">
         {field.value === null ? <span aria-label="not set">–</span> : renderValue(refTo, field.value, language)}
         {field.status !== "empty" && (
-          <span className={`rounded px-1.5 text-xs font-normal ${TONES[field.status]}`}>{labelsFor(language).status[field.status]}</span>
+          <span className={`rounded px-1.5 text-xs font-normal ${TONES[field.status]}`}>{LABELS[language].status[field.status]}</span>
         )}
       </dd>
     </div>
@@ -40,15 +41,15 @@ function Field({ label, refTo, field, language }: {
 }
 
 export function DealCard({ deal, language }: { deal: DealState; language: LanguageCode }) {
-  const labels = labelsFor(language);
-  const { fields } = phrasesFor(language);
+  const labels = LABELS[language];
+  const { fields } = SETU_LINES[language];
   const totals = computeTotals(deal);
   const confirmed = deal.phase === "confirmed";
 
   return (
     <section
       aria-label="Deal card"
-      lang={htmlLang(language)}
+      lang={language}
       className={`rounded-xl border-2 bg-white ${confirmed ? "border-buyer" : "border-line"}`}
     >
       <div className={`flex items-baseline justify-between rounded-t-[0.6rem] px-4 py-2 ${confirmed ? "bg-buyer text-white" : ""}`}>

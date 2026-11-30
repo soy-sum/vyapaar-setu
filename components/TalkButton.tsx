@@ -1,4 +1,4 @@
-import { getLanguage, htmlLang, type LanguageCode } from "@/lib/languages";
+import { getLanguage, type LanguageCode } from "@/lib/languages";
 import type { Party } from "@/lib/deal/types";
 
 export type TalkState = "normal" | "next" | "waiting" | "listening";
@@ -37,7 +37,7 @@ export function TalkButton({ party, language, state, note, onPress }: Props) {
         <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
       </svg>
       <span className="text-left leading-tight">
-        <span lang={htmlLang(language)} className="block">{talk}</span>
+        <span lang={language} className="block">{talk}</span>
         <span className="block text-sm font-normal" lang="en">{note}</span>
       </span>
     </button>

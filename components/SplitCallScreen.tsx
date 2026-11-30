@@ -22,14 +22,14 @@ import { WhatsAppMock } from "./WhatsAppMock";
 
 const SIDES: { party: Party; title: string; place: string }[] = [
   { party: "seller", title: "Seller", place: "Electrode maker, Ludhiana" },
-  { party: "buyer", title: "Buyer", place: "Distributor, Tamil Nadu" },
+  { party: "buyer", title: "Buyer", place: "Distributor, Kolkata" },
 ];
 
 export function SplitCallScreen() {
   const [mode, setMode] = useState<Mode>("checking");
   const [settings, setSettings] = useState<ClientSettings>(EMPTY_SETTINGS);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [chosen, setChosen] = useState<Record<Party, LanguageCode>>({ seller: "hi-IN", buyer: "ta-IN" });
+  const [chosen, setChosen] = useState<Record<Party, LanguageCode>>({ seller: "hi-IN", buyer: "bn-IN" });
   const [sampleOn, setSampleOn] = useState(false);
   const [notice, setNotice] = useState<{ party: Party; text: string } | null>(null);
   const [storageBlocked, setStorageBlocked] = useState(false);
@@ -154,7 +154,7 @@ export function SplitCallScreen() {
                 <select
                   value={languages[party]}
                   disabled={sampleOn}
-                  title={sampleOn ? "The sample deal is in Hindi and Tamil" : undefined}
+                  title={sampleOn ? "The sample deal is in Hindi and Bengali" : undefined}
                   onChange={(event) =>
                     setChosen((current) => ({ ...current, [party]: event.target.value as LanguageCode }))
                   }

@@ -3,6 +3,8 @@
 > Put this file at `/docs/SPEC.md` in the repo. Tell Claude Code: "Read docs/SPEC.md and CLAUDE.md. Build Chunk 1 only, run it, commit, then stop and report."
 > Build in the chunk order at the end. Commit after every chunk. Never break the "starts with no keys" rule.
 
+> **Language plan (overrides the lists below):** exactly 6 languages: English, Hindi, Bengali, Punjabi, Marathi, Kannada (`en-IN`, `hi-IN`, `bn-IN`, `pa-IN`, `mr-IN`, `kn-IN`). The demo stays Hindi ↔ Bengali.
+
 ---
 
 ## 0. Why this product looks the way it does (design rules from user research)
@@ -23,8 +25,8 @@
 ## 1. Users and languages
 
 - **Seller (left half):** Harpreet / Rakesh-type owner of an electrode plant in Ludhiana. Speaks **Hindi**, code-mixes English trade words (MOQ, credit, freight, GST, box, kg). Default language: `hi-IN`.
-- **Buyer (right half):** Murugan-type new distributor in Coimbatore, Tamil Nadu. Speaks **Tamil**, code-mixes English. Default language: `ta-IN`.
-- **Language picker per side** (must change the STT/TTS language and Setu's lines): Hindi, Tamil, Telugu, Kannada, Malayalam, Bengali, Marathi, Gujarati, Punjabi, Odia, English. Hindi↔Tamil must be excellent; others "best effort".
+- **Buyer (right half):** Subhash-type new distributor in Kolkata, West Bengal. Speaks **Bengali**, code-mixes English. Default language: `bn-IN`.
+- **Language picker per side** (must change the STT/TTS language and Setu's lines): Hindi, Bengali, Tamil, Telugu, Kannada, Malayalam, Marathi, Gujarati, Punjabi, Odia, English. Hindi↔Bengali must be excellent; others "best effort".
 - Expect regional accents in Hindi and English, background noise (factory floor), and numbers said in many forms.
 
 ---
@@ -48,7 +50,7 @@ Top banner always shows the current mode.
 ```
 ┌──────────────────────────── Top bar ────────────────────────────┐
 │ Vyapaar Setu · Mode: Live / Sample deal / No key  · ⚙ Settings  │
-├──────────── SELLER (Hindi) ────────────┬──── BUYER (Tamil) ─────┤
+├──────────── SELLER (Hindi) ────────────┬──── BUYER (Bengali) ───┤
 │ Language picker                        │ Language picker        │
 │ Captions (own speech + buyer's speech  │ Captions (own speech + │
 │   translated into Hindi)               │   seller's translated) │
@@ -76,16 +78,16 @@ Catalogue (from `/lib/catalogue.ts`): E6013 2.5 mm (₹1,500/box, ₹78/kg, floo
 | # | Who | Says (example) | Setu does | Screen |
 |---|---|---|---|---|
 | 0 | Setu | Greets both sides in their own language (lines in §7) | Waits for "haan"/"sari"/"yes" from both, or a "Start" tap | Status: "Waiting for both to agree" |
-| 1 | Buyer (Tamil) | "வணக்கம். எனக்கு 6013 வெல்டிங் எலக்ட்ரோடு வேண்டும். 2.5 mm முந்நூறு பெட்டி, 3.15 mm இருநூறு பெட்டி. விலை என்ன?" | Translates to Hindi, speaks it to seller | Deal card: 2 line items, qty 300 box / 200 box (status: heard) |
+| 1 | Buyer (Bengali) | "নমস্কার। আমার 6013 ওয়েল্ডিং ইলেকট্রোড লাগবে। 2.5 mm তিনশো বক্স, আর 3.15 mm দুশো বক্স। দাম কত?" | Translates to Hindi, speaks it to seller | Deal card: 2 line items, qty 300 box / 200 box (status: heard) |
 | 2 | Seller (Hindi) | "2.5 एमएम का पंद्रह सौ और 3.15 का चौदह सौ पचास।" (no unit) | **Ambiguity catch** → asks the seller in Hindi: "₹1,500 और ₹1,450 — प्रति बॉक्स या प्रति किलो?" Does NOT translate to buyer yet | Price fields amber "needs unit" |
-| 3 | Seller | "प्रति बॉक्स।" | Now sends the resolved offer to buyer in Tamil: "2.5 mm பெட்டிக்கு ₹1,500, 3.15 mm பெட்டிக்கு ₹1,450." | Prices filled, unit box, price history starts |
-| 4 | Buyer | "விலை அதிகம். 3.15 mm பெட்டிக்கு ₹1,380 தருகிறேன். நாற்பத்தைந்து நாள் கடன் வேண்டும்." | Translates to seller | **FloorNudge (seller only):** "₹1,380 आपकी न्यूनतम कीमत ₹1,400 से कम है (3.15 mm)". Credit = 45 days (heard). Price history 1,450 → 1,380 |
+| 3 | Seller | "प्रति बॉक्स।" | Now sends the resolved offer to buyer in Bengali: "2.5 mm প্রতি বক্স ₹1,500, 3.15 mm প্রতি বক্স ₹1,450।" | Prices filled, unit box, price history starts |
+| 4 | Buyer | "দামটা বেশি। 3.15 mm-এর জন্য প্রতি বক্স ₹1,380 দেব। পঁয়তাল্লিশ দিনের ক্রেডিট চাই।" | Translates to seller | **FloorNudge (seller only):** "₹1,380 आपकी न्यूनतम कीमत ₹1,400 से कम है (3.15 mm)". Credit = 45 days (heard). Price history 1,450 → 1,380 |
 | 5 | Seller | "3.15 का चौदह सौ दस, 2.5 का चौदह सौ अस्सी। क्रेडिट तीस दिन।" | Translates | Prices 1,410 / 1,480; credit 45 → 30 (history) |
-| 6 | Buyer | (mumbles / noise / too short) | **Low confidence** → asks buyer only, in Tamil: "மன்னிக்கவும், மீண்டும் ஒருமுறை சொல்ல முடியுமா?" | Chip: "Didn't catch that" |
-| 7 | Buyer | "சரி. சரக்கு கட்டணம் நான் கட்டுகிறேன். ஏழு நாளில் டெலிவரி வேண்டும்." | Translates | Freight: buyer pays. Delivery: 7 days |
+| 6 | Buyer | (mumbles / noise / too short) | **Low confidence** → asks buyer only, in Bengali: "দুঃখিত, আরেকবার বলবেন?" | Chip: "Didn't catch that" |
+| 7 | Buyer | "ঠিক আছে। ভাড়া আমি দেব। সাত দিনের মধ্যে ডেলিভারি চাই।" | Translates | Freight: buyer pays. Delivery: 7 days |
 | 8 | Seller | "ठीक है, सात दिन में डिलीवरी। पक्का।" | Detects close intent → **Read-back** to each side in own language (template, §6.5) | All fields → "awaiting confirmation" |
-| 9 | Both | Seller: "हाँ, पक्का।" Buyer: "ஆம், உறுதி." | "Deal confirmed" lines in both languages | Card turns green; button "Approve & send quotation" appears (seller side) |
-| 10 | Seller | Taps Approve | — | WhatsApp mock: seller phone shows quotation in Hindi, buyer phone in Tamil |
+| 9 | Both | Seller: "हाँ, पक्का।" Buyer: "হ্যাঁ, পাকা।" | "Deal confirmed" lines in both languages | Card turns green; button "Approve & send quotation" appears (seller side) |
+| 10 | Seller | Taps Approve | — | WhatsApp mock: seller phone shows quotation in Hindi, buyer phone in Bengali |
 
 Expected totals: 300 × ₹1,480 = ₹4,44,000; 200 × ₹1,410 = ₹2,82,000; subtotal ₹7,26,000; GST 18% ₹1,30,680; **total ₹8,56,680**. Freight: buyer. Credit: 30 days. Delivery: 7 days. Format all money in Indian grouping (₹8,56,680).
 
@@ -131,9 +133,10 @@ Expected totals: 300 × ₹1,480 = ₹4,44,000; 200 × ₹1,410 = ₹2,82,000; s
 ```
 LLM rules (put in the system prompt):
 - Never invent numbers. If a price has no unit, set `price_unit: null`.
-- Normalise spoken Indian numbers in any language (e.g. "pandrah sau" = 1500, "dhai hazaar" = 2500, "sava lakh" = 125000, Tamil "ஆயிரத்து நானூறு" = 1400).
+- Normalise spoken Indian numbers in any language (e.g. "pandrah sau" = 1500, "dhai hazaar" = 2500, "sava lakh" = 125000, Bengali "এক হাজার চারশো" = 1400).
 - Map product aliases: "6013", "saath sau terah", "sixty thirteen" → E6013; "teen point ek paanch", "3.15", "three fifteen" → 3.15 mm.
-- Map units: "peti", "dabba", "box", "பெட்டி" → box; "kilo", "kg", "கிலோ" → kg.
+- Map units: "peti", "dabba", "box", "বক্স", "বাক্স" → box; "kilo", "kg", "কেজি", "কিলো" → kg.
+- Bengali colloquial hundreds: "পনেরোশো" = 1500, "চোদ্দশো পঞ্চাশ" = 1450, "তেরোশো আশি" = 1380.
 - Do not compute totals. Do not decide floors. Code does that.
 - Translation keeps English trade words as English when natural (box, kg, credit, GST, freight, mm).
 
@@ -165,7 +168,8 @@ If a field that was `confirmed` or `awaiting_confirmation` changes, mark `confli
 ### 6.5 Read-back (template, NOT LLM)
 Triggered by `close` intent or "Close deal" button. Build the sentence from deal state with fixed templates per language so numbers are exact. Example Hindi:
 "फाइनल शर्तें: E6013 2.5 mm, 300 बॉक्स, ₹1,480 प्रति बॉक्स; E6013 3.15 mm, 200 बॉक्स, ₹1,410 प्रति बॉक्स। कुल ₹7,26,000, GST 18% अलग। क्रेडिट 30 दिन, भाड़ा आपकी तरफ़ से, डिलीवरी 7 दिन में। पक्का?"
-Tamil template equivalent. If any required field is empty (price, qty, credit, freight, delivery), Setu asks for it before reading back.
+Bengali equivalent: "ফাইনাল শর্ত: E6013 2.5 mm, 300 বক্স, প্রতি বক্স ₹1,480; E6013 3.15 mm, 200 বক্স, প্রতি বক্স ₹1,410। মোট ₹7,26,000, GST 18% আলাদা। ক্রেডিট 30 দিন, ভাড়া আপনার দিক থেকে, ডেলিভারি 7 দিনে। আপনি নিশ্চিত করছেন?"
+If any required field is empty (price, qty, credit, freight, delivery), Setu asks for it before reading back.
 Both sides must answer `confirm_yes` → all fields `confirmed`. `confirm_no` → ask "क्या बदलना है?" and return to negotiation.
 
 ### 6.6 Totals
@@ -173,18 +177,19 @@ Code computes line totals, subtotal, GST, grand total. Indian number formatting.
 
 ---
 
-## 7. Setu's lines (fixed templates; have a native speaker check Tamil)
+## 7. Setu's lines (fixed templates; have a native speaker check Bengali)
 
-| Purpose | Hindi | Tamil |
+| Purpose | Hindi | Bengali |
 |---|---|---|
-| Greeting + disclosure | नमस्ते, मैं सेतु हूँ। यह कॉल AI से अनुवाद हो रही है और डील की बातें नोट की जाएँगी। शुरू करें? | வணக்கம், நான் சேது. இந்த அழைப்பு AI மூலம் மொழிபெயர்க்கப்படுகிறது, ஒப்பந்த விவரங்கள் குறித்து வைக்கப்படும். தொடங்கலாமா? |
-| Didn't catch | माफ़ कीजिए, एक बार फिर बोलिए? | மன்னிக்கவும், மீண்டும் ஒருமுறை சொல்ல முடியுமா? |
-| Unit ambiguity | ₹{p} — प्रति बॉक्स या प्रति किलो? | ₹{p} — ஒரு பெட்டிக்கா அல்லது ஒரு கிலோவுக்கா? |
-| Missing field | {field} अभी तय नहीं हुआ है। क्या रखें? | {field} இன்னும் முடிவாகவில்லை. என்ன வைக்கலாம்? |
-| Conflict | पहले {old} कहा था, अब {new}। कौन सा फाइनल है? | முன்பு {old} என்றீர்கள், இப்போது {new}. எது இறுதி? |
-| Read-back ending | पक्का? | உறுதிப்படுத்துகிறீர்களா? |
-| Confirmed | धन्यवाद, डील पक्की हो गई। | நன்றி, ஒப்பந்தம் உறுதியானது. |
-| Turn limit | डेमो की सीमा पूरी हो गई। सैंपल डील आज़माइए। | டெமோ வரம்பு முடிந்தது. மாதிரி ஒப்பந்தத்தை முயற்சிக்கவும். |
+| Greeting + disclosure | नमस्ते, मैं सेतु हूँ। यह कॉल AI से अनुवाद हो रही है और डील की बातें नोट की जाएँगी। शुरू करें? | নমস্কার, আমি সেতু। এই কলটি AI দিয়ে অনুবাদ হচ্ছে, আর ডিলের কথাগুলো নোট করা হবে। শুরু করব? |
+| Didn't catch | माफ़ कीजिए, एक बार फिर बोलिए? | দুঃখিত, আরেকবার বলবেন? |
+| Move closer (2nd fail) | फ़ोन पास रखकर बोलिए। | ফোনটা কাছে রেখে বলুন। |
+| Unit ambiguity | ₹{p} — प्रति बॉक्स या प्रति किलो? | ₹{p} — প্রতি বক্স না প্রতি কেজি? |
+| Missing field | {field} अभी तय नहीं हुआ है। क्या रखें? | {field} এখনও ঠিক হয়নি। কী রাখব? |
+| Conflict | पहले {old} कहा था, अब {new}। कौन सा फाइनल है? | আগে {old} বলেছিলেন, এখন {new}। কোনটা ফাইনাল? |
+| Read-back ending | पक्का? | আপনি নিশ্চিত করছেন? |
+| Confirmed | धन्यवाद, डील पक्की हो गई। | ধন্যবাদ, ডিল পাকা হয়ে গেল। |
+| Turn limit | डेमो की सीमा पूरी हो गई। सैंपल डील आज़माइए। | ডেমোর সীমা শেষ। স্যাম্পল ডিলটা চেষ্টা করুন। |
 
 For other languages, generate these lines once via the LLM at language-switch time and cache them; fall back to English if no key.
 
@@ -196,7 +201,7 @@ For other languages, generate these lines once via the LLM at language-switch ti
 |---|---|---|---|
 | Too short / silent recording | < 0.6 s or near-zero volume | "Didn't catch" line to speaker, no API call | Chip "Hold the button while you speak" |
 | Noise / mumble | STT empty, or `llm_confidence` < 0.5, or intent `unclear` | "Didn't catch" to speaker only; nothing goes to the other side | Chip "Didn't catch that" |
-| Two failures in a row | counter per side | Second prompt adds: "फ़ोन पास रखकर बोलिए" / Tamil equivalent | Hint "Move closer to the mic" |
+| Two failures in a row | counter per side | Second prompt adds the "Move closer" line (§7) in the speaker's language | Hint "Move closer to the mic" |
 | Mixed language (Hinglish/Tanglish) | Normal | Handled by STT + LLM; English trade words kept | — |
 | Number without unit | §6.2 | Ask unit | Amber field |
 | Implausible number | §6.2 | "Did you mean per box?" | Amber field |
@@ -243,8 +248,8 @@ Optional if time allows: "Download PDF" of the same content.
 ## 12. Test lines (record these for regression)
 Use §4 lines exactly. Also test:
 - Hindi numbers: "pandrah sau", "chaudah sau pachaas", "sava do lakh", "tees din", "saat din".
-- Tamil numbers: ஆயிரத்து ஐநூறு (1,500), ஆயிரத்து நானூற்று ஐம்பது (1,450), முப்பது நாள் (30 days).
-- Code-mix: "3.15 ka rate 1410 per box, credit thirty days."
+- Bengali numbers: পনেরোশো / এক হাজার পাঁচশো (1,500), চোদ্দশো পঞ্চাশ (1,450), তেরোশো আশি (1,380), ত্রিশ দিন (30 days).
+- Code-mix: "3.15 ka rate 1410 per box, credit thirty days." / "3.15-এর রেট 1380 per box, credit forty five days."
 - A no-unit price, a below-floor offer, a changed term after read-back, a silent press, a mumble.
 
 ---

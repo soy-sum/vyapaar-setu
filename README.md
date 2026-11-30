@@ -2,11 +2,13 @@
 
 A voice-first web app for cross-language B2B sales calls, built for the Scaler x Wispr "India Runs on Voice" hackathon.
 
-An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Tamil Nadu speaks Tamil. Vyapaar Setu will interpret each turn, fill a live deal card, catch ambiguities, privately warn the seller about offers below the floor price, read the final terms back to both sides, and produce a bilingual quotation.
+An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Kolkata speaks Bengali. Vyapaar Setu will interpret each turn, fill a live deal card, catch ambiguities, privately warn the seller about offers below the floor price, read the final terms back to both sides, and produce a bilingual quotation.
 
 **Live link:** _coming soon_
 
 **Status:** the sample deal works end to end with no keys, from greeting to bilingual quotation. Live voice is not built yet.
+
+**Languages:** English, Hindi, Bengali, Punjabi, Marathi and Kannada. The Punjabi, Marathi and Kannada wording still needs native-speaker review.
 
 ## Run it
 
@@ -20,7 +22,7 @@ Open http://localhost:3000. No API keys and no `.env` file are needed. After cha
 
 ## What works without keys
 
-- **The sample deal.** Press "Try the sample deal" and then whichever talk button is highlighted. The words are scripted; the questions, floor warning, read-back and totals come from the real deal engine. It uses your browser's own Hindi and Tamil voices where it has them, and shows text where it does not.
+- **The sample deal.** Press "Try the sample deal" and then whichever talk button is highlighted. The words are scripted; the questions, floor warning, read-back and totals come from the real deal engine. It uses your browser's own Hindi and Bengali voices where it has them, and shows text where it does not.
 - The split call screen, language pickers and Settings.
 - `GET /api/health`, which reports which keys are present (true/false only).
 - Voice routes return `{ "error": "KEY_NOT_SET" }` instead of crashing.
@@ -34,6 +36,7 @@ Open http://localhost:3000. No API keys and no `.env` file are needed. After cha
 | Variable | Purpose |
 |---|---|
 | `SARVAM_API_KEY` | Speech-to-text and text-to-speech |
+| `SARVAM_STT_MODEL` | Optional. Transcription model (default `saaras:v4`) |
 | `LLM_PROVIDER` | `openai`, `anthropic` or `gemini` |
 | `LLM_API_KEY` | Key for that provider |
 | `LLM_MODEL` | Model name for that provider |

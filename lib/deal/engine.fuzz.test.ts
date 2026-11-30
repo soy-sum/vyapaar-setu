@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { createDeal, processTurn, requestClose } from "./engine";
+import { LANGUAGES } from "@/lib/languages";
 import { parseExtraction } from "./extraction";
 import { renderAction } from "./lines";
 import { computeTotals } from "./pricing";
@@ -16,8 +17,8 @@ function random(seed: number) {
 
 function check(state: DealState, actions: Action[]) {
   for (const action of actions) {
-    for (const language of ["hi-IN", "ta-IN", "en-IN"] as const) {
-      expect(renderAction(state, action, language)).not.toMatch(/undefined|null|NaN/);
+    for (const { code: language } of LANGUAGES) {
+      expect(renderAction(state, action, language)).not.toMatch(/undefined|null|NaN|\{/);
     }
     if (action.type === "floor_nudge" || action.type === "not_in_catalogue") expect(action.to).toBe("seller");
     // Nothing unclear is ever spoken to the other side.
