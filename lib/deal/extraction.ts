@@ -27,7 +27,8 @@ function parseItem(raw: unknown): ExtractedItem {
   const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const code = text(item.product_code).toUpperCase().replace(/[\s-]/g, "");
   return {
-    product_code: code && code !== "NULL" ? code : null,
+    // "6013" and "E6013" are the same electrode.
+    product_code: code && code !== "NULL" ? code.replace(/^(?=\d{4}$)/, "E") : null,
     size_mm: positive(item.size_mm),
     quantity: positive(item.quantity),
     quantity_unit: oneOf<Unit>(item.quantity_unit, UNITS),

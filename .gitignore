@@ -11,3 +11,6 @@ npm-debug.log*
 .env.*
 !.env.example
 .claude/settings.local.json
+
+# Output of npm run sarvam:check
+sarvam-check.mp3

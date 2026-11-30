@@ -6,7 +6,7 @@ An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Kolkata spe
 
 **Live link:** _coming soon_
 
-**Status:** the sample deal works end to end with no keys, from greeting to bilingual quotation. Live voice is not built yet.
+**Status:** the sample deal works end to end with no keys, from greeting to bilingual quotation. Live voice works with a Sarvam key and an LLM key.
 
 **Languages:** English, Hindi, Bengali, Punjabi, Marathi and Kannada. The Punjabi, Marathi and Kannada wording still needs native-speaker review.
 
@@ -37,9 +37,10 @@ Open http://localhost:3000. No API keys and no `.env` file are needed. After cha
 |---|---|
 | `SARVAM_API_KEY` | Speech-to-text and text-to-speech |
 | `SARVAM_STT_MODEL` | Optional. Transcription model (default `saaras:v4`) |
+| `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER` | Optional. Voice model (default `bulbul:v3`) and speaker |
 | `LLM_PROVIDER` | `openai`, `anthropic` or `gemini` |
 | `LLM_API_KEY` | Key for that provider |
-| `LLM_MODEL` | Model name for that provider |
+| `LLM_MODEL` | Model name for that provider, for example `gemini-3.5-flash-lite` |
 | `MAX_TURNS_PER_SESSION` | Live turns per browser session (default 40) |
 
 Server keys are used first. The LLM provider, key and model are always taken together from one place.
@@ -50,6 +51,7 @@ Server keys are used first. The LLM provider, key and model are always taken tog
 npm install
 npm run dev
 npm test
+npm run sarvam:check   # with keys in .env: one real Sarvam call
 ```
 
 Needs Node 20.9 or newer. Built with Next.js, TypeScript and Tailwind CSS. Noto Sans fonts are bundled.

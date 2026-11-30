@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EMPTY_SETTINGS, loadSettings, saveSettings, settingsHeaders, type ClientSettings } from "@/lib/client-settings";
-import { speak } from "@/lib/call/speech";
+import { skipSpeech, speak } from "@/lib/call/speech";
+import { useLiveCall, useLiveVoice } from "@/lib/call/useLiveCall";
 import { useCall } from "@/lib/call/useCall";
 import { canApprove } from "@/lib/deal/state";
 import { buildQuotation, type Quotation } from "@/lib/deal/quotation";
@@ -11,6 +12,7 @@ import { LANGUAGES, type LanguageCode } from "@/lib/languages";
 import { SAMPLE_LANGUAGES } from "@/lib/sample-deal/script";
 import { useSampleDeal } from "@/lib/sample-deal/useSampleDeal";
 import { Captions } from "./Captions";
+import { DebugPanel } from "./DebugPanel";
 import { DealCard } from "./DealCard";
 import { FloorNudge } from "./FloorNudge";
 import { KeyBanner, type Mode } from "./KeyBanner";
@@ -25,6 +27,8 @@ const SIDES: { party: Party; title: string; place: string }[] = [
   { party: "buyer", title: "Buyer", place: "Distributor, Kolkata" },
 ];
 
+const BROWSER_VOICE = { speak };
+
 export function SplitCallScreen() {
   const [mode, setMode] = useState<Mode>("checking");
   const [settings, setSettings] = useState<ClientSettings>(EMPTY_SETTINGS);
@@ -35,8 +39,10 @@ export function SplitCallScreen() {
   const [storageBlocked, setStorageBlocked] = useState(false);
   const [quotation, setQuotation] = useState<Quotation | null>(null);
   const languages = sampleOn ? SAMPLE_LANGUAGES : chosen;
-  const call = useCall(languages, speak);
+  const liveVoice = useLiveVoice(settings);
+  const call = useCall(languages, sampleOn ? BROWSER_VOICE : liveVoice.voice);
   const sample = useSampleDeal(call);
+  const live = useLiveCall(call, liveVoice, settings, languages);
   const { deal } = call;
   const latestCheck = useRef(0);
 
@@ -59,6 +65,7 @@ export function SplitCallScreen() {
   }, [checkMode]);
 
   function handleSave(next: ClientSettings) {
+    if (live.inCall) live.end();
     setSettings(next);
     setStorageBlocked(!saveSettings(next));
     setSettingsOpen(false);
@@ -69,6 +76,7 @@ export function SplitCallScreen() {
   function startSample() {
     setNotice(null);
     setQuotation(null);
+    live.end();
     setSampleOn(true);
     sample.start();
   }
@@ -86,12 +94,14 @@ export function SplitCallScreen() {
   function talkState(party: Party): TalkState {
     const { status } = call;
     if (status.kind === "listening" && status.party === party) return "listening";
+    if (live.inCall) return live.busy || live.recording ? "waiting" : "normal";
     if (!sampleOn) return "normal";
     return sample.nextSide === party ? "next" : "waiting";
   }
 
   function talkNote(party: Party): string {
-    if (!sampleOn) return "Hold to talk";
+    if (live.inCall) return { listening: "Release to send", next: "", waiting: "Waiting", normal: "Hold to talk, or tap" }[talkState(party)];
+    if (!sampleOn) return mode === "live" ? "Press to start the call" : "Hold to talk";
     return { listening: "Speaking…", next: "Press to play this side", waiting: "Waiting", normal: "" }[talkState(party)];
   }
 
@@ -100,13 +110,55 @@ export function SplitCallScreen() {
       void sample.press(party);
       return;
     }
+    if (mode === "live") {
+      setNotice(null);
+      void live.start();
+      return;
+    }
     const text =
-      mode === "live"
-        ? "Voice is not built yet. It arrives in the next step."
-        : mode === "no-key"
-          ? "Live voice needs an API key. Add it in Settings, or try the sample deal."
-          : "Not connected yet. Please wait a moment or reload.";
+      mode === "no-key"
+        ? "Live voice needs an API key. Add it in Settings, or try the sample deal."
+        : "Not connected yet. Please wait a moment or reload.";
     setNotice({ party, text });
+  }
+
+  function guide(): string {
+    const { status } = call;
+    if (sampleOn) {
+      if (sample.finished) return "Deal confirmed. The seller can approve and send the quotation.";
+      const next = sample.nextSide;
+      if (status.kind === "agreeing") return `Waiting for both to agree. Press the ${next ?? "highlighted"} button, or Start.`;
+      return next ? `Press the ${next}'s talk button to continue.` : "Ready";
+    }
+    if (!live.inCall) return mode === "live" ? "Ready. Start the call when both sides are here." : "Ready";
+    if (status.kind === "agreeing") {
+      const waiting = (["seller", "buyer"] as const).filter((party) => !live.agreed[party]);
+      return `Waiting for a yes from the ${waiting.join(" and the ")}. Hold to say it, or tap Start.`;
+    }
+    if (canApprove(deal)) return "Deal confirmed. The seller can approve and send the quotation.";
+    if (deal.phase === "awaiting_confirmation") return "Both sides: say yes or no to the final terms.";
+    return "Hold a talk button and speak.";
+  }
+
+  function stripActions() {
+    const speaking = call.status.kind === "speaking";
+    const skip = { label: "Skip this line", onClick: skipSpeech };
+    if (sampleOn) {
+      return [
+        ...(sample.agreeing ? [{ label: "Start", onClick: sample.agree, primary: true }] : []),
+        ...(sample.busy ? [skip] : []),
+      ];
+    }
+    if (!live.inCall) return mode === "live" ? [{ label: "Start call", onClick: () => void live.start(), primary: true }] : [];
+    const free = !live.busy && !live.recording;
+    return [
+      ...(!live.allAgreed && !live.recording ? [{ label: "Start", onClick: live.agree, primary: true }] : []),
+      ...(speaking ? [skip] : []),
+      ...(free && live.allAgreed && deal.phase === "negotiating" && deal.lines.length > 0
+        ? [{ label: "Close deal", onClick: () => void live.closeDeal() }]
+        : []),
+      { label: "End call", onClick: live.end },
+    ];
   }
 
   return (
@@ -153,7 +205,7 @@ export function SplitCallScreen() {
                 <span className="sr-only">{title} language</span>
                 <select
                   value={languages[party]}
-                  disabled={sampleOn}
+                  disabled={sampleOn || live.busy || live.recording !== null}
                   title={sampleOn ? "The sample deal is in Hindi and Bengali" : undefined}
                   onChange={(event) =>
                     setChosen((current) => ({ ...current, [party]: event.target.value as LanguageCode }))
@@ -188,6 +240,7 @@ export function SplitCallScreen() {
                   state={talkState(party)}
                   note={talkNote(party)}
                   onPress={() => handleTalk(party)}
+                  hold={live.inCall ? { start: () => void live.beginRecording(party), stop: () => live.endRecording(party) } : undefined}
                 />
               )}
               {(call.hint?.party === party || notice?.party === party) && (
@@ -200,13 +253,13 @@ export function SplitCallScreen() {
         ))}
       </main>
 
+      {live.inCall && <DebugPanel timings={live.timings} />}
       <StatusStrip
         status={call.status}
-        next={sample.nextSide}
-        finished={sample.finished}
+        guide={guide()}
         silentLanguages={call.silentLanguages}
-        onSkip={sampleOn ? sample.skip : null}
-        onAgree={sampleOn && sample.agreeing ? sample.agree : null}
+        latencyMs={live.inCall ? (live.timings.findLast((timing) => timing.firstAudioMs !== null)?.firstAudioMs ?? null) : null}
+        actions={stripActions()}
       />
 
       {quotation && (

@@ -1,6 +1,6 @@
 const DEFAULT_MAX_TURNS = 40;
-/** A turn is speech-to-text + translate-extract + speech, with room for retries. */
-const MAX_CALLS_PER_TURN = 8;
+/** A turn is speech-to-text + translate-extract + speech, with room for the read-backs and retries. */
+const MAX_CALLS_PER_TURN = 14;
 const SESSION_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_SESSIONS = 5000;
 

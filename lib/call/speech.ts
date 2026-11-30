@@ -44,19 +44,32 @@ export async function findVoice(language: string): Promise<SpeechSynthesisVoice 
   );
 }
 
-/** Resolves after ms, on skip, or on abort. */
-function pause(ms: number, signal: AbortSignal): Promise<void> {
+/** Runs something that ends by itself, on skip, or on abort. run() returns its clean-up. */
+export function interruptible(signal: AbortSignal, run: (done: () => void) => () => void): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
+    let settled = false;
+    let cleanUp: (() => void) | null = null;
     const done = () => {
-      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
       signal.removeEventListener("abort", done);
       if (finishCurrent === done) finishCurrent = null;
+      cleanUp?.();
       resolve();
     };
-    const timer = setTimeout(done, ms);
     signal.addEventListener("abort", done);
     finishCurrent = done;
+    cleanUp = run(done);
+    if (settled) cleanUp();
+  });
+}
+
+/** Resolves after ms, on skip, or on abort. */
+export function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return interruptible(signal, (done) => {
+    const timer = setTimeout(done, ms);
+    return () => clearTimeout(timer);
   });
 }
 
@@ -113,5 +126,3 @@ export async function speak(text: string, language: string, signal: AbortSignal)
   }
   return true;
 }
-
-export { pause };

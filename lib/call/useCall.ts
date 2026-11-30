@@ -28,7 +28,12 @@ export type CallStatus =
   | { kind: "listening" | "understanding"; party: Party }
   | { kind: "speaking"; to: Party };
 
-export type Speak = (text: string, language: LanguageCode, signal: AbortSignal) => Promise<boolean>;
+export interface Voice {
+  /** Resolves true if it was heard, false if it could only be shown. */
+  speak: (text: string, language: LanguageCode, signal: AbortSignal) => Promise<boolean>;
+  /** Fetches a line's audio early, so it plays without a gap. */
+  prepare?: (text: string, language: LanguageCode) => void;
+}
 
 interface CallView {
   deal: DealState;
@@ -53,9 +58,9 @@ const fresh = (): CallView => ({
 
 /**
  * Runs a call on screen: shows what each side said, applies engine results and plays
- * Setu's lines in order. The sample deal drives it now; live mode will drive the same one.
+ * Setu's lines in order. The sample deal and live mode both drive it.
  */
-export function useCall(languages: Record<Party, LanguageCode>, speak: Speak) {
+export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
   const [view, setView] = useState(fresh);
   const dealRef = useRef(view.deal);
   const nextId = useRef(1);
@@ -92,7 +97,7 @@ export function useCall(languages: Record<Party, LanguageCode>, speak: Speak) {
 
   const play = useCallback(
     async (text: string, language: LanguageCode, signal: AbortSignal) => {
-      const spoken = await speak(text, language, signal);
+      const spoken = await voice.speak(text, language, signal);
       if (spoken || signal.aborted) return;
       setView((current) =>
         current.silentLanguages.includes(language)
@@ -100,7 +105,7 @@ export function useCall(languages: Record<Party, LanguageCode>, speak: Speak) {
           : { ...current, silentLanguages: [...current.silentLanguages, language] },
       );
     },
-    [speak],
+    [voice],
   );
 
   /** Says one of Setu's lines to one side. */
@@ -120,6 +125,7 @@ export function useCall(languages: Record<Party, LanguageCode>, speak: Speak) {
       // Both sides see the AI disclosure at once, even if the spoken greeting is skipped.
       for (const party of ["seller", "buyer"] as const) caption(party, "setu", greeting(party), languages[party]);
       record({ who: "setu", seller: greeting("seller"), buyer: greeting("buyer") });
+      for (const party of ["seller", "buyer"] as const) voice.prepare?.(greeting(party), languages[party]);
       for (const party of ["seller", "buyer"] as const) {
         setStatus({ kind: "speaking", to: party });
         await play(greeting(party), languages[party], signal);
@@ -127,7 +133,7 @@ export function useCall(languages: Record<Party, LanguageCode>, speak: Speak) {
       }
       setStatus({ kind: "agreeing" });
     },
-    [caption, languages, play, record, setStatus],
+    [caption, languages, play, record, setStatus, voice],
   );
 
   /** Shows an engine result and plays everything it calls for, in order. */
@@ -139,6 +145,10 @@ export function useCall(languages: Record<Party, LanguageCode>, speak: Speak) {
         hint: null,
         ...(result.actions.some((action) => action.type === "deal_confirmed") ? { confirmedAt: Date.now() } : {}),
       });
+
+      for (const action of result.actions) {
+        if (!("silent" in action)) voice.prepare?.(renderAction(result.state, action, languages[action.to]), languages[action.to]);
+      }
 
       const delivered = result.actions.find((action) => action.type === "deliver" || action.type === "deliver_resolved");
       if (original) {
@@ -162,7 +172,7 @@ export function useCall(languages: Record<Party, LanguageCode>, speak: Speak) {
       }
       setStatus({ kind: "ready" });
     },
-    [caption, languages, patch, play, record, setHint, setStatus, setuSays],
+    [caption, languages, patch, play, record, setHint, setStatus, setuSays, voice],
   );
 
   return {

@@ -1,7 +1,11 @@
-import type { LlmProviderName } from "@/lib/llm-providers";
-import { NotImplementedError, type DealExtractor, type Translator } from "./types";
+import Anthropic from "@anthropic-ai/sdk";
+import { parseExtraction } from "@/lib/deal/extraction";
+import { groundExtraction, inScript } from "@/lib/deal/ground";
 import type { Extraction } from "@/lib/deal/types";
-
+import type { LlmProviderName } from "@/lib/llm-providers";
+import { errorForStatus, postWithFallback, PROVIDER_TIMEOUT_MS, ProviderError } from "./http";
+import { EXTRACTION_SCHEMA, SCRIPT_NAMES, SYSTEM_PROMPT, userPrompt } from "./interpret-prompt";
+import type { DealExtractor, ExtractInput } from "./types";
 
 export interface LlmConfig {
   provider: LlmProviderName;
@@ -9,15 +13,108 @@ export interface LlmConfig {
   model: string;
 }
 
-// Stub: one HTTP call per provider is added in the extraction step.
-export class LlmProvider implements Translator, DealExtractor {
+/** Used when a model takes no schema, so it still knows the shape. */
+const SYSTEM_WITH_SCHEMA = `${SYSTEM_PROMPT}\n\nJSON schema:\n${JSON.stringify(EXTRACTION_SCHEMA)}`;
+
+async function gemini({ apiKey, model }: LlmConfig, prompt: string): Promise<string> {
+  const name = model.replace(/^models\//, "");
+  const body = (system: string, generationConfig: object) => ({
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: { temperature: 0, responseMimeType: "application/json", ...generationConfig },
+  });
+  const result = (await postWithFallback(
+    `gemini:${name}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(name)}:generateContent`,
+    { "x-goog-api-key": apiKey },
+    [
+      body(SYSTEM_PROMPT, { responseJsonSchema: EXTRACTION_SCHEMA, thinkingConfig: { thinkingLevel: "minimal" } }),
+      body(SYSTEM_PROMPT, { responseJsonSchema: EXTRACTION_SCHEMA, thinkingConfig: { thinkingBudget: 0 } }),
+      body(SYSTEM_WITH_SCHEMA, {}),
+    ],
+  )) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] } | null;
+  return (result?.candidates?.[0]?.content?.parts ?? []).map((part) => (part.thought ? "" : (part.text ?? ""))).join("");
+}
+
+async function openai({ apiKey, model }: LlmConfig, prompt: string): Promise<string> {
+  const body = (system: string, extra: object) => ({
+    model,
+    messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+    ...extra,
+  });
+  const schema = {
+    response_format: { type: "json_schema", json_schema: { name: "turn", strict: true, schema: EXTRACTION_SCHEMA } },
+  };
+  const result = (await postWithFallback(
+    `openai:${model}`,
+    "https://api.openai.com/v1/chat/completions",
+    { Authorization: `Bearer ${apiKey}` },
+    [
+      body(SYSTEM_PROMPT, { ...schema, temperature: 0 }),
+      // Reasoning models refuse a temperature.
+      body(SYSTEM_PROMPT, { ...schema, reasoning_effort: "low" }),
+      body(SYSTEM_WITH_SCHEMA, { response_format: { type: "json_object" } }),
+    ],
+  )) as { choices?: { message?: { content?: string | null } }[] } | null;
+  return result?.choices?.[0]?.message?.content ?? "";
+}
+
+/** Claude models that rejected the effort setting. */
+const noEffort = new Set<string>();
+
+async function anthropic({ apiKey, model }: LlmConfig, prompt: string): Promise<string> {
+  // authToken null: never mix in other credentials from the server's environment.
+  const client = new Anthropic({ apiKey, authToken: null, baseURL: "https://api.anthropic.com", maxRetries: 0, timeout: PROVIDER_TIMEOUT_MS });
+  const ask = (effort: boolean) =>
+    client.messages.create({
+      model,
+      max_tokens: 4000,
+      system: SYSTEM_PROMPT,
+      messages: [{ role: "user", content: prompt }],
+      output_config: {
+        format: { type: "json_schema", schema: EXTRACTION_SCHEMA },
+        ...(effort ? { effort: "low" as const } : {}),
+      },
+    });
+  try {
+    const effort = !noEffort.has(model);
+    const message = await ask(effort).catch((error: unknown) => {
+      if (!effort || !(error instanceof Anthropic.BadRequestError)) throw error;
+      noEffort.add(model);
+      return ask(false);
+    });
+    if (message.stop_reason === "refusal") throw new ProviderError("BAD_RESPONSE");
+    return message.content.map((block) => (block.type === "text" ? block.text : "")).join("");
+  } catch (error) {
+    if (error instanceof ProviderError) throw error;
+    if (error instanceof Anthropic.APIConnectionTimeoutError) throw new ProviderError("TIMEOUT");
+    if (error instanceof Anthropic.APIError && error.status) throw errorForStatus(error.status);
+    throw new ProviderError("UNAVAILABLE");
+  }
+}
+
+const CALLS = { gemini, openai, anthropic };
+
+export class LlmProvider implements DealExtractor {
   constructor(private readonly config: LlmConfig) {}
 
-  async translate(): Promise<{ text: string }> {
-    throw new NotImplementedError(`${this.config.provider} translation`);
+  async extract(input: ExtractInput): Promise<Extraction> {
+    const first = await this.ask(userPrompt(input));
+    if (inScript(first.translation, input.to)) return groundExtraction(first, input.text);
+    // Seen in practice: Hindi written in Urdu script. Ask once more, then give up.
+    const second = await this.ask(
+      `${userPrompt(input)}\n\nYour last translation was in the wrong script. Write it in ${SCRIPT_NAMES[input.to]}.`,
+    );
+    if (!inScript(second.translation, input.to)) throw new ProviderError("BAD_RESPONSE");
+    return groundExtraction(second, input.text);
   }
 
-  async extract(): Promise<Extraction> {
-    throw new NotImplementedError(`${this.config.provider} deal extraction`);
+  private async ask(prompt: string): Promise<Extraction> {
+    const reply = await CALLS[this.config.provider](this.config, prompt);
+    try {
+      return parseExtraction(JSON.parse(reply.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, "")));
+    } catch {
+      throw new ProviderError("BAD_RESPONSE");
+    }
   }
 }

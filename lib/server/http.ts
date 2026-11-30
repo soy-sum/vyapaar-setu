@@ -1,5 +1,5 @@
 import { HEADERS } from "@/lib/headers";
-import { NotImplementedError } from "@/lib/providers/types";
+import { ProviderError, type ProviderErrorCode } from "@/lib/providers/http";
 import { maxTurns, takeTurn } from "./turn-limit";
 
 export function errorResponse(status: number, error: string, message?: string): Response {
@@ -24,15 +24,22 @@ export function checkTurnLimit(headers: Headers): Response | null {
   );
 }
 
-/** Runs a provider call without leaking provider errors (or keys) to the browser. */
+const PROVIDER_MESSAGES: Record<ProviderErrorCode, { status: number; message: string }> = {
+  KEY_REJECTED: { status: 502, message: "The service rejected the API key. Check it in Settings." },
+  RATE_LIMITED: { status: 503, message: "The service is busy. Please wait a moment and try again." },
+  TIMEOUT: { status: 504, message: "Network issue, please try again." },
+  BAD_RESPONSE: { status: 502, message: "The service sent an unusable reply. Please try again." },
+  UNAVAILABLE: { status: 502, message: "Network issue, please try again." },
+};
+
+/** Runs a provider call without leaking provider errors (or keys) to the browser or the logs. */
 export async function respond(work: () => Promise<unknown>): Promise<Response> {
   try {
     return Response.json(await work(), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    if (error instanceof NotImplementedError) {
-      return errorResponse(501, "NOT_IMPLEMENTED", "This feature is not built yet.");
-    }
-    console.error("Provider call failed:", error instanceof Error ? error.name : "unknown");
-    return errorResponse(502, "PROVIDER_ERROR", "The voice service did not respond. Please try again.");
+    const code = error instanceof ProviderError ? error.code : "UNAVAILABLE";
+    console.error("Provider call failed:", code, error instanceof ProviderError ? (error.status ?? "") : "");
+    const { status, message } = PROVIDER_MESSAGES[code];
+    return errorResponse(status, code, message);
   }
 }
