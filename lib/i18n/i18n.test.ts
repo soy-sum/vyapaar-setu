@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { findCatalogueItems } from "@/lib/catalogue";
+import { renderPacking, renderSum } from "@/lib/deal/lines";
 import { LANGUAGES, type LanguageCode } from "@/lib/languages";
 import { LABELS } from "./labels";
 import { fill, NEEDS_NATIVE_REVIEW, SETU_LINES, type SetuLines } from "./setu-lines";
@@ -103,4 +104,24 @@ it.each([
   expect(findCatalogueItems(spoken).map((item) => item.id)).toEqual(ids);
   // Same words typed with decomposed letters.
   expect(findCatalogueItems(spoken.normalize("NFD")).map((item) => item.id)).toEqual(ids);
+});
+
+describe("pricing basis", () => {
+  it.each(CODES)("%s shows the box weight and a sum that can be checked", (code) => {
+    const { units } = SETU_LINES[code];
+    const packing = renderPacking({ amount: 300, unit: "box" }, 20, code)!;
+    expect(packing).toBe(`1 ${units.box} = 20 ${units.kg} · 300 ${units.box} = 6,000 ${units.kg}`);
+    const sum = renderSum({ amount: 300, unit: "box" }, { amount: 78, unit: "per_kg" }, 20, code);
+    expect(sum).toContain(`300 ${units.box} × 20 ${units.kg} × `);
+    expect(sum).toContain("₹78");
+  });
+
+  it("reads the other way round, and says nothing when it cannot know", () => {
+    expect(renderPacking({ amount: 6000, unit: "kg" }, 20, "en-IN")).toBe("1 box = 20 kg · 6,000 kg = 300 box");
+    expect(renderPacking({ amount: 50, unit: "kg" }, 20, "en-IN")).toBe("1 box = 20 kg · 50 kg = 2.50 box");
+    expect(renderSum({ amount: 6000, unit: "kg" }, { amount: 1480, unit: "per_box" }, 20, "en-IN")).toBe("6,000 kg ÷ 20 kg × ₹1,480 per box");
+    expect(renderSum({ amount: 300, unit: "box" }, { amount: 1480, unit: "per_box" }, 20, "en-IN")).toBe("300 box × ₹1,480 per box");
+    expect(renderPacking({ amount: 5, unit: "packet" }, 20, "en-IN")).toBeNull();
+    expect(renderPacking({ amount: 5, unit: "box" }, null, "en-IN")).toBeNull();
+  });
 });

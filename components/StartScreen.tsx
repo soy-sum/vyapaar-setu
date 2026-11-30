@@ -1,3 +1,4 @@
+import { VIEWERS, type Viewer } from "@/lib/demo-login";
 import type { Party } from "@/lib/deal/types";
 import { NEEDS_NATIVE_REVIEW } from "@/lib/i18n/setu-lines";
 import { LANGUAGES, type LanguageCode } from "@/lib/languages";
@@ -12,6 +13,8 @@ interface Props {
   notice: string | null;
   /** With no keys the sample deal is the way in, so it comes first. */
   sampleFirst: boolean;
+  viewer: Viewer;
+  onViewer: (viewer: Viewer) => void;
   onStartLive: () => void;
   onStartSample: () => void;
 }
@@ -21,10 +24,10 @@ const OUTLINE = "min-h-11 rounded-[10px] border border-seller bg-surface px-5 py
 const STEPS = [
   ["Hold to speak", "Space for the seller, Enter for the buyer."],
   ["Setu interprets and checks", "Asks when a unit or number is unclear. Never guesses."],
-  ["Both confirm, deal writes itself", "Quotation on WhatsApp, in each language."],
+  ["Both confirm, deal writes itself", "The seller sends it, the buyer accepts, each in their own language."],
 ] as const;
 
-export function StartScreen({ languages, onLanguage, message, notice, sampleFirst, onStartLive, onStartSample }: Props) {
+export function StartScreen({ languages, onLanguage, message, notice, sampleFirst, viewer, onViewer, onStartLive, onStartSample }: Props) {
   return (
     <main className="mx-auto w-full max-w-[880px] flex-1 px-5 py-12 sm:py-16">
       <h2 className="font-display text-[40px] leading-[1.05] font-bold tracking-tight sm:text-[56px]">
@@ -45,7 +48,24 @@ export function StartScreen({ languages, onLanguage, message, notice, sampleFirs
         {notice && <p className="mt-2 rounded-[10px] border border-line bg-neutral px-4 py-2 font-medium text-ink">{notice}</p>}
       </div>
 
-      <div className="mt-8 grid gap-4 sm:grid-cols-2">
+      <fieldset className="mt-8">
+        <legend className="text-[13px] text-muted">Demo login · no password. After the call, each login sees only its own quotation inbox.</legend>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {VIEWERS.map((entry) => (
+            <button
+              key={entry.viewer}
+              type="button"
+              aria-pressed={viewer === entry.viewer}
+              onClick={() => onViewer(entry.viewer)}
+              className={`min-h-11 rounded-full border px-4 text-sm font-medium ${viewer === entry.viewer ? "border-ink bg-ink text-white" : "border-line bg-surface text-ink hover:bg-surface-2"}`}
+            >
+              {entry.viewer === "both" ? entry.label : `Continue as ${entry.label}`}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
+      <div className="mt-6 grid gap-4 sm:grid-cols-2">
         {(["seller", "buyer"] as const).map((party) => {
           const person = PEOPLE[party];
           return (

@@ -43,6 +43,31 @@ export function renderValue(ref: FieldRef, value: FieldValue, language: Language
   return unit ? `${formatNumber(amount)} ${t.units[unit]}` : formatNumber(amount);
 }
 
+/** "1 box = 20 kg · 300 box = 6,000 kg": what a box holds, and what was ordered in the other unit. */
+export function renderPacking(quantity: Quantity, boxKg: number | null, language: LanguageCode): string | null {
+  const { units } = SETU_LINES[language];
+  if (!boxKg || (quantity.unit !== "box" && quantity.unit !== "kg")) return null;
+  const perBox = `1 ${units.box} = ${formatNumber(boxKg)} ${units.kg}`;
+  const ordered = `${formatNumber(quantity.amount)} ${units[quantity.unit]}`;
+  const boxes = quantity.amount / boxKg;
+  const other = quantity.unit === "box"
+    ? `${formatNumber(quantity.amount * boxKg)} ${units.kg}`
+    : `${formatNumber(Math.round(boxes * 100) / 100)} ${units.box}`;
+  const equals = quantity.unit === "kg" && Math.round(boxes * 100) !== boxes * 100 ? "≈" : "=";
+  return `${perBox} · ${ordered} ${equals} ${other}`;
+}
+
+/** The sum behind a line's amount, so anyone can check it: "300 box × 20 kg × ₹78 per kg". */
+export function renderSum(quantity: Quantity, price: Price, boxKg: number | null, language: LanguageCode): string {
+  const { units } = SETU_LINES[language];
+  const amount = renderValue({ lineId: "", field: "quantity" }, quantity, language);
+  const rate = renderValue({ lineId: "", field: "price" }, price, language);
+  const box = boxKg ? `${formatNumber(boxKg)} ${units.kg}` : "";
+  if (box && quantity.unit === "box" && price.unit === "per_kg") return `${amount} × ${box} × ${rate}`;
+  if (box && quantity.unit === "kg" && price.unit === "per_box") return `${amount} ÷ ${box} × ${rate}`;
+  return `${amount} × ${rate}`;
+}
+
 /** A term as a phrase ("credit 30 days"). Freight is always named here, never "your side". */
 export function renderTerm(term: TermName, value: FieldValue, language: LanguageCode): string {
   const t = SETU_LINES[language];
@@ -92,7 +117,7 @@ export function renderReadBack(state: DealState, language: LanguageCode, listene
   });
 }
 
-function renderMissing(state: DealState, missing: MissingField, language: LanguageCode): string {
+export function renderMissing(state: DealState, missing: MissingField, language: LanguageCode): string {
   const { fields } = SETU_LINES[language];
   if ("term" in missing) return fields[missing.term];
   if (!("lineId" in missing)) return fields.items;

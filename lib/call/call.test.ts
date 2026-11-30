@@ -22,8 +22,13 @@ it("finds nearest-rank percentiles", () => {
 });
 
 it("leaves Space and Enter alone where they already do something", () => {
-  const inside = { closest: () => ({}) } as unknown as EventTarget;
-  const outside = { closest: () => null } as unknown as EventTarget;
-  expect([keepsKeys(inside), keepsKeys(outside), keepsKeys(null)]).toEqual([true, false, false]);
+  const on = (tag: string) => ({ closest: (selector: string) => (selector.split(", ").includes(tag) ? {} : null) }) as unknown as EventTarget;
+  expect([keepsKeys(on("button")), keepsKeys(on("select")), keepsKeys(on("main")), keepsKeys(null)]).toEqual([true, true, false, false]);
   expect([TALK_KEYS.seller.code, TALK_KEYS.buyer.code]).toEqual(["Space", "Enter"]);
+});
+
+it("Enter is the buyer's even when the seller's talk button has the focus", () => {
+  // A talk button is also a button.
+  const talk = { closest: () => ({}) } as unknown as EventTarget;
+  expect(keepsKeys(talk)).toBe(false);
 });

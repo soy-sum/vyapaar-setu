@@ -1,46 +1,48 @@
 import { formatINR, formatNumber } from "@/lib/deal/format";
-import { lineLabel } from "@/lib/deal/lines";
-import { computeTotals, floorBreaches } from "@/lib/deal/pricing";
-import { priceHistory, TERM_NAMES } from "@/lib/deal/state";
-import type { DealField, DealState, FieldValue, LineItem, Price, TermName } from "@/lib/deal/types";
+import { lineLabel, renderPacking, renderValue } from "@/lib/deal/lines";
+import { catalogueFor, computeTotals, floorBreaches } from "@/lib/deal/pricing";
+import { canApprove, priceHistory, TERM_NAMES } from "@/lib/deal/state";
+import type { DealField, DealState, FieldValue, LineItem, Party, Price, TermName } from "@/lib/deal/types";
+import { LABELS, type Labels } from "@/lib/i18n/labels";
+import { SETU_LINES } from "@/lib/i18n/setu-lines";
+import type { LanguageCode } from "@/lib/languages";
 import { Chip, LockIcon, type ChipTone } from "./Icons";
 
-const TERM_LABELS: Record<TermName, string> = { creditDays: "Credit", freightPaidBy: "Freight", deliveryDays: "Delivery", gst: "GST" };
-
-function termText(term: TermName, value: FieldValue): string {
-  if (term === "freightPaidBy") return `Paid by ${value}`;
-  if (term === "gst") return value === "extra" ? "18% extra" : "18% included";
-  return `${term === "deliveryDays" ? "Within " : ""}${formatNumber(value as number)} days`;
+/** A term's value on its own, next to its name. */
+export function termText(term: TermName, value: FieldValue, language: LanguageCode): string {
+  // "Freight: buyer" reads better here than "Freight: freight paid by the buyer".
+  if (term === "freightPaidBy") return LABELS[language][value as Party];
+  return renderValue({ term }, value, language);
 }
 
-function statusChip(field: DealField<unknown>, heard: string): { tone: ChipTone; text: string } | null {
-  switch (field.status) {
-    case "heard":
-      return { tone: "heard", text: heard };
-    case "needs_clarification":
-      return { tone: "attention", text: "needs unit" };
-    case "conflict":
-      return { tone: "bad", text: "conflict" };
-    case "awaiting_confirmation":
-      return { tone: "neutral", text: "to confirm" };
-    case "confirmed":
-      return { tone: "good", text: "confirmed" };
-    default:
-      return null;
-  }
+const TONES = { heard: "heard", needs_clarification: "attention", conflict: "bad", awaiting_confirmation: "neutral", confirmed: "good" } as const;
+
+function statusChip(field: DealField<unknown>, labels: Labels): { tone: ChipTone; text: string } | null {
+  return field.status === "empty" ? null : { tone: TONES[field.status], text: labels.status[field.status] };
 }
 
 const RANK: ChipTone[] = ["bad", "attention", "heard", "neutral", "good"];
 
-function LineCard({ line, deal, belowFloor }: { line: LineItem; deal: DealState; belowFloor: boolean }) {
+interface LineProps {
+  line: LineItem;
+  deal: DealState;
+  belowFloor: boolean;
+  language: LanguageCode;
+}
+
+function LineCard({ line, deal, belowFloor, language }: LineProps) {
+  const labels = LABELS[language];
+  const t = SETU_LINES[language];
   const { asked } = deal;
   const askedHere = Boolean(asked && "lineId" in asked && asked.lineId === line.id);
-  const chips = [statusChip(line.price, "heard"), statusChip(line.quantity, "heard")].filter((chip) => chip !== null);
-  if (belowFloor && line.price.status !== "confirmed") chips.push({ tone: "attention", text: "below floor" });
-  if (askedHere) chips.push({ tone: "attention", text: "Setu asked" });
+  const chips = [statusChip(line.price, labels), statusChip(line.quantity, labels)].filter((chip) => chip !== null);
+  if (belowFloor && line.price.status !== "confirmed") chips.push({ tone: "attention", text: labels.belowFloor });
+  if (askedHere) chips.push({ tone: "attention", text: labels.setuAsked });
   chips.sort((a, b) => RANK.indexOf(a.tone) - RANK.indexOf(b.tone));
   const chip = chips[0];
+  const quantity = line.quantity.value;
   const price = line.price.value;
+  const packing = quantity && renderPacking(quantity, catalogueFor(line)?.boxKg ?? null, language);
   const older = priceHistory(deal, line.id)
     .map((entry) => (entry.to as Price).amount)
     .filter((amount, index, all) => amount !== price?.amount && all.indexOf(amount) === index);
@@ -54,7 +56,7 @@ function LineCard({ line, deal, belowFloor }: { line: LineItem; deal: DealState;
       </div>
       <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-3 tabular-nums">
         <span>
-          {line.quantity.value ? `${formatNumber(line.quantity.value.amount)} ${line.quantity.value.unit ?? "?"}` : <span className="text-faint">quantity?</span>}
+          {quantity ? `${formatNumber(quantity.amount)} ${quantity.unit ? t.units[quantity.unit] : "?"}` : <span className="text-faint">{t.fields.quantity}?</span>}
         </span>
         <span className="text-right">
           {older.map((amount) => (
@@ -62,49 +64,55 @@ function LineCard({ line, deal, belowFloor }: { line: LineItem; deal: DealState;
           ))}
           {price ? (
             <>
-              <strong>{formatINR(price.amount)}</strong> / {price.unit ? price.unit.slice(4) : "?"}
+              <strong>{formatINR(price.amount)}</strong> {price.unit ? t.perUnit[price.unit] : "/ ?"}
             </>
           ) : (
-            <span className="text-faint">no price yet</span>
+            <span className="text-faint">{labels.noPrice}</span>
           )}
         </span>
       </div>
+      {packing && <p className="mt-1 text-[13px] text-muted tabular-nums">{packing}</p>}
     </article>
   );
 }
 
-/** Seller only. */
-export function DealCard({ deal }: { deal: DealState }) {
+/** Seller only, in the seller's language. */
+export function DealCard({ deal, language }: { deal: DealState; language: LanguageCode }) {
+  const labels = LABELS[language];
+  const { fields, gstExtra } = SETU_LINES[language];
   const totals = computeTotals(deal);
   const breaches = floorBreaches(deal).map(({ line }) => line.id);
   const { asked } = deal;
 
   return (
-    <section aria-label="Deal card" className="flex flex-col gap-3 border-line bg-surface-2 p-4 max-lg:border-y lg:min-h-0 lg:border-l">
+    <section aria-label="Deal card" lang={language} className="flex flex-col gap-3 border-line bg-surface-2 p-4 max-lg:border-y lg:min-h-0 lg:border-l">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-xl font-bold">Deal card</h2>
-        <span className="flex items-center gap-1 text-[13px] text-muted"><LockIcon className="size-4" />Only you see this</span>
+        <h2 className="font-display text-xl font-bold">
+          {labels.dealCard}
+          {language !== "en-IN" && <span lang="en" className="text-sm font-normal text-muted"> · Deal card</span>}
+        </h2>
+        <span className="flex items-center gap-1 text-[13px] text-muted"><LockIcon className="size-4" />{labels.privateNote}</span>
       </div>
 
       <div className="flex flex-col gap-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
-        {deal.lines.length === 0 && <p className="text-sm text-muted">Products, quantities and prices fill in here as you talk.</p>}
+        {deal.lines.length === 0 && <p className="text-sm text-muted">{labels.emptyCard}</p>}
         {deal.lines.map((line) => (
-          <LineCard key={line.id} line={line} deal={deal} belowFloor={breaches.includes(line.id)} />
+          <LineCard key={line.id} line={line} deal={deal} belowFloor={breaches.includes(line.id)} language={language} />
         ))}
 
         <dl className="rounded-xl border border-line bg-surface px-4 py-1">
           {TERM_NAMES.map((term) => {
             const field = deal.terms[term] as DealField<FieldValue>;
             const wanted = Boolean(asked && "term" in asked && asked.term === term);
-            const chip = wanted ? { tone: "attention" as const, text: "Setu asked" } : statusChip(field, term === "gst" ? "heard" : "asked");
+            const chip = wanted ? { tone: "attention" as const, text: labels.setuAsked } : statusChip(field, labels);
             return (
               <div key={term} className="flex min-h-10 flex-wrap items-center justify-between gap-x-2 border-b border-line-soft py-1.5 last:border-0">
-                <dt className="text-[13px] text-muted">{TERM_LABELS[term]}</dt>
+                <dt className="text-[13px] text-muted">{fields[term]}</dt>
                 <dd className="flex flex-wrap items-center justify-end gap-2 text-[15px]">
                   {field.value === null ? (
-                    <span className="text-faint">{term === "gst" ? "18% extra" : "not agreed yet"}</span>
+                    <span className="text-faint">{term === "gst" ? gstExtra.replace("{percent}", "18%") : labels.notAgreed}</span>
                   ) : (
-                    termText(term, field.value)
+                    termText(term, field.value, language)
                   )}
                   {chip && <Chip tone={chip.tone}>{chip.text}</Chip>}
                 </dd>
@@ -115,7 +123,7 @@ export function DealCard({ deal }: { deal: DealState }) {
       </div>
 
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 border-t border-line pt-3">
-        <span className="text-[13px] text-muted">{deal.phase === "confirmed" ? "Subtotal, confirmed" : "Running total, not final"}</span>
+        <span className="text-[13px] text-muted">{canApprove(deal) ? `${labels.subtotal} · ${labels.status.confirmed}` : labels.runningTotal}</span>
         <span className="font-display text-2xl font-bold tabular-nums">{totals ? formatINR(totals.subtotal) : <span className="text-faint">–</span>}</span>
       </div>
     </section>

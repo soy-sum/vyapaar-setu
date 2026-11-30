@@ -1,5 +1,5 @@
 import { lineLabel } from "./lines";
-import { computeTotals, lineTotal, type Totals } from "./pricing";
+import { catalogueFor, computeTotals, lineTotal, type Totals } from "./pricing";
 import { canApprove } from "./state";
 import type { DealState, FreightPayer, GstMode, Price, Quantity } from "./types";
 
@@ -9,7 +9,7 @@ export const BUYER_NAME = "Subhash Traders, Kolkata";
 export interface Quotation extends Totals {
   number: string;
   confirmedAt: number;
-  lines: { label: string; quantity: Quantity; price: Price; amount: number }[];
+  lines: { label: string; quantity: Quantity; price: Price; amount: number; boxKg: number | null }[];
   creditDays: number;
   freightPaidBy: FreightPayer;
   deliveryDays: number;
@@ -29,6 +29,7 @@ export function buildQuotation(state: DealState, confirmedAt: number): Quotation
       quantity: line.quantity.value!,
       price: line.price.value!,
       amount: lineTotal(line)!,
+      boxKg: catalogueFor(line)?.boxKg ?? null,
     })),
     creditDays: state.terms.creditDays.value!,
     freightPaidBy: state.terms.freightPaidBy.value!,

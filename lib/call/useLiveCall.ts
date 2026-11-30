@@ -186,6 +186,18 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
     setBusyNow(false);
   }
 
+  /** The talking is over but the deal is kept. The microphone opens again if someone speaks. */
+  function pause() {
+    wanted.current = null;
+    current.current = null;
+    setRecording(null);
+    call.stop();
+    live.voice.clear();
+    recorder.current?.close();
+    setBusyNow(false);
+    if (started) idle();
+  }
+
   /** The "Start" tap, in place of both spoken yeses. */
   function agree() {
     call.stop();
@@ -367,6 +379,7 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
     timings,
     start,
     end,
+    pause,
     agree,
     closeDeal,
     problem,

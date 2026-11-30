@@ -111,6 +111,8 @@ export function TalkButton({ party, language, state, again, onPress, hold, micSt
       // Stays focusable while waiting, so keyboard users keep their place.
       aria-disabled={!usable && !(recording && hold)}
       aria-pressed={hold ? recording : undefined}
+      // A mouse or finger press never takes the keyboard.
+      onMouseDown={(event) => event.preventDefault()}
       onPointerDown={handleDown}
       onPointerUp={handleUp}
       onPointerCancel={handleUp}

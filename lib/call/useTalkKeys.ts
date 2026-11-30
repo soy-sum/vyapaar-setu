@@ -15,9 +15,10 @@ interface TalkKeys {
   up: (party: Party) => void;
 }
 
-/** Anything that already uses Space or Enter itself keeps it. */
+/** Anything that already uses Space or Enter itself keeps it. The talk buttons do not: Enter is the buyer's even on the seller's button. */
 export function keepsKeys(target: EventTarget | null): boolean {
   const element = target as { closest?: (selector: string) => unknown } | null;
+  if (element?.closest?.("[data-talk]")) return false;
   return Boolean(element?.closest?.("button, a, input, select, textarea, summary, dialog, [contenteditable]"));
 }
 
@@ -50,7 +51,10 @@ export function useTalkKeys(keys: TalkKeys) {
     }
 
     function onUp(event: KeyboardEvent) {
-      if (held && partyFor(event) === held) release();
+      const party = partyFor(event);
+      // Some browsers press a focused button on key-up.
+      if (party && latest.current.enabled && (event.target as Element | null)?.closest?.("[data-talk]")) event.preventDefault();
+      if (held && party === held) release();
     }
 
     window.addEventListener("keydown", onDown);

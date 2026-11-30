@@ -13,7 +13,7 @@ An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Kolkata spe
 - asks when a number has no unit ("per box or per kg?") and holds the offer back until it is clear;
 - privately warns the seller when an offer is below his floor price;
 - reads the final terms back to each side in their own language, and needs a yes from both;
-- ends with the quotation already made, in both languages, shown in a WhatsApp preview.
+- ends with the quotation already made: the seller sends it, and the buyer accepts it or asks for a change, each in their own language (a WhatsApp preview).
 
 ## Run it
 
@@ -72,6 +72,7 @@ hold to talk -> Sarvam speech-to-text -> one LLM call: translate + extract
 ## Limits of this prototype
 
 - One screen shared by both sides; no phone calls and no real WhatsApp message.
+- The seller and buyer logins are a demo: no passwords, and both are in one browser.
 - Deal state lives in the browser until the page is reloaded.
 - The turn limit is a simple cost guard kept in memory, not abuse protection.
 

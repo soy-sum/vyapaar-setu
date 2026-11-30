@@ -6,9 +6,11 @@ import { skipSpeech } from "@/lib/call/speech";
 import { useCall } from "@/lib/call/useCall";
 import { useLiveCall, useLiveVoice } from "@/lib/call/useLiveCall";
 import { useTalkKeys } from "@/lib/call/useTalkKeys";
-import { buildQuotation, type Quotation } from "@/lib/deal/quotation";
+import { buildQuotation } from "@/lib/deal/quotation";
 import { canApprove } from "@/lib/deal/state";
 import type { Party } from "@/lib/deal/types";
+import { seesSellerSide, VIEWERS, type Viewer } from "@/lib/demo-login";
+import { LABELS } from "@/lib/i18n/labels";
 import { getLanguage, LANGUAGES, type LanguageCode } from "@/lib/languages";
 import { PEOPLE } from "@/lib/people";
 import { SAMPLE_LANGUAGES } from "@/lib/sample-deal/script";
@@ -17,10 +19,11 @@ import { useSampleDeal } from "@/lib/sample-deal/useSampleDeal";
 import { Captions } from "./Captions";
 import { DealCard } from "./DealCard";
 import { DebugPanel } from "./DebugPanel";
+import { EndCallDialog } from "./EndCallDialog";
 import { FloorNudge } from "./FloorNudge";
 import { Avatar, Chip, SECONDARY } from "./Icons";
 import { MicHelp } from "./MicHelp";
-import { QuotationScreen } from "./QuotationScreen";
+import { QuotationScreen, type Offer } from "./QuotationScreen";
 import { ReadBackScreen } from "./ReadBackScreen";
 import { SettingsPanel } from "./SettingsPanel";
 import { SetuBridge } from "./SetuBridge";
@@ -42,7 +45,9 @@ export function SplitCallScreen() {
   const [sampleOn, setSampleOn] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [storageBlocked, setStorageBlocked] = useState(false);
-  const [quotation, setQuotation] = useState<{ data: Quotation; sentAt: number } | null>(null);
+  const [quotation, setQuotation] = useState<Offer | null>(null);
+  const [viewer, setViewer] = useState<Viewer>("both");
+  const [endingCall, setEndingCall] = useState(false);
   const [startedAt, setStartedAt] = useState(0);
   const [showTranscript, setShowTranscript] = useState(false);
   const [timingOpen, setTimingOpen] = useState(false);
@@ -88,8 +93,8 @@ export function SplitCallScreen() {
 
   // New terms always come back to the final-terms screen.
   useEffect(() => {
-    if (!call.readBack) setConversation(false);
-  }, [call.readBack]);
+    if (!call.readBack || deal.phase === "awaiting_confirmation") setConversation(false);
+  }, [call.readBack, deal.phase]);
 
   function handleSave(next: ClientSettings) {
     if (live.inCall) live.end();
@@ -132,6 +137,7 @@ export function SplitCallScreen() {
   /** Back to the start screen, from either kind of call. */
   function leave() {
     setQuotation(null);
+    setEndingCall(false);
     setShowTranscript(false);
     if (sampleOn) {
       setSampleOn(false);
@@ -141,8 +147,24 @@ export function SplitCallScreen() {
     }
   }
 
-  function approve() {
-    setQuotation({ data: buildQuotation(deal, call.confirmedAt ?? Date.now()), sentAt: Date.now() });
+  /** The call is over: the confirmed deal becomes a draft that only the seller sees. */
+  function makeQuotation() {
+    if (sampleOn) skipSpeech();
+    else live.pause();
+    setQuotation({ data: buildQuotation(deal, call.confirmedAt ?? Date.now()), sentAt: null, acceptedAt: null });
+  }
+
+  /** The buyer wants something else. The deal is still there, and any change must be confirmed again. */
+  function askForChange() {
+    setQuotation(null);
+    setConversation(true);
+    call.setHint({ party: "buyer", text: sampleOn ? "The sample ends here. In a live call, say what should change." : LABELS[languages.buyer].askChange });
+  }
+
+  function endCall() {
+    if (canApprove(deal)) makeQuotation();
+    else if (live.inCall && deal.lines.length > 0) setEndingCall(true);
+    else leave();
   }
 
   function talkState(party: Party): TalkState {
@@ -165,7 +187,7 @@ export function SplitCallScreen() {
   const showReadBack = inCall && call.readBack && deal.phase !== "negotiating" && deal.pending.length === 0 && !conversation;
 
   useTalkKeys({
-    enabled: inCall && !settingsOpen && quotation === null,
+    enabled: inCall && !settingsOpen && !endingCall && quotation === null,
     down: (party) => {
       if (talkState(party) !== "idle") return;
       if (sampleOn) void sample.press(party);
@@ -199,7 +221,7 @@ export function SplitCallScreen() {
   function guide(): string {
     const { status, repeat } = call;
     if (repeat) return `Waiting for ${PEOPLE[repeat.party].name} to repeat · nothing was sent`;
-    if (canApprove(deal)) return "Deal confirmed. Rakesh can approve and send the quotation.";
+    if (canApprove(deal)) return "Deal confirmed. Rakesh can make the quotation and send it.";
     if (sampleOn) {
       const next = sample.nextSide;
       if (status.kind === "agreeing") return `Waiting for both to agree. Press ${next ? `${PEOPLE[next].name}'s` : "the"} talk button, or Start.`;
@@ -264,7 +286,10 @@ export function SplitCallScreen() {
             aria-label={`${role} language`}
             value={languages[party]}
             disabled={live.busy || live.recording !== null}
-            onChange={(event) => chooseLanguage(party, event.target.value as LanguageCode)}
+            onChange={(event) => {
+              chooseLanguage(party, event.target.value as LanguageCode);
+              event.target.blur(); // Space and Enter go back to talking.
+            }}
             className="min-h-11 rounded-full border border-line bg-neutral px-3 text-sm disabled:text-muted"
           >
             {LANGUAGES.map(({ code, native }) => <option key={code} value={code}>{native}</option>)}
@@ -287,15 +312,32 @@ export function SplitCallScreen() {
 
   const sampleLabel = sampleOn && <span className="max-md:hidden"> · Sample deal — scripted conversation, no API key needed.</span>;
 
+  const login = (
+    <select
+      aria-label="Demo login"
+      value={viewer}
+      onChange={(event) => {
+        setViewer(event.target.value as Viewer);
+        event.target.blur(); // Space and Enter go back to talking.
+      }}
+      className="min-h-11 rounded-[10px] border border-line bg-surface px-3 text-sm"
+    >
+      {VIEWERS.map((entry) => <option key={entry.viewer} value={entry.viewer}>Demo login: {entry.label}</option>)}
+    </select>
+  );
+
   let screen;
   if (quotation) {
     screen = (
       <>
-        <TopBar>{modeChip}</TopBar>
+        <TopBar>{modeChip}{login}</TopBar>
         <QuotationScreen
-          quotation={quotation.data}
+          offer={quotation}
           languages={languages}
-          sentAt={quotation.sentAt}
+          viewer={viewer}
+          onSend={() => setQuotation({ ...quotation, sentAt: Date.now() })}
+          onAccept={() => setQuotation({ ...quotation, acceptedAt: Date.now() })}
+          onChange={askForChange}
           onTranscript={() => setShowTranscript(true)}
           onNewDeal={leave}
         />
@@ -322,6 +364,8 @@ export function SplitCallScreen() {
           message={storageBlocked ? "This browser blocked storage, so your keys last only until you reload." : startMessage()}
           notice={notice}
           sampleFirst={mode !== "live"}
+          viewer={viewer}
+          onViewer={setViewer}
           onStartLive={startLive}
           onStartSample={startSample}
         />
@@ -352,8 +396,9 @@ export function SplitCallScreen() {
     const bar = (
       <TopBar middle={<><CallTimer key={startedAt} startedAt={startedAt} />{sampleLabel}</>}>
         {modeChip}
+        {login}
         {sampleOn && <button type="button" onClick={startSample} className={SECONDARY}>Restart</button>}
-        <button type="button" onClick={leave} className={SECONDARY}>{sampleOn ? "Exit sample" : "End call"}</button>
+        <button type="button" onClick={sampleOn ? leave : endCall} className={SECONDARY}>{sampleOn ? "Exit sample" : "End call"}</button>
       </TopBar>
     );
     screen = showReadBack ? (
@@ -362,11 +407,12 @@ export function SplitCallScreen() {
         <ReadBackScreen
           deal={deal}
           languages={languages}
+          viewer={viewer}
           captions={call.captions}
           transcript={call.transcript}
           confirmedAt={call.confirmedAt}
           talk={(party) => <>{talk(party)}{hint(party)}</>}
-          onApprove={approve}
+          onApprove={makeQuotation}
           onTranscript={() => setShowTranscript(true)}
           onBack={() => setConversation(true)}
         />
@@ -375,15 +421,15 @@ export function SplitCallScreen() {
     ) : (
       <>
         {bar}
-        <main className="grid flex-1 grid-cols-1 bg-surface lg:min-h-0 lg:grid-cols-[minmax(0,1.5fr)_minmax(17rem,1fr)_6rem_minmax(0,1.35fr)]">
+        <main className={`grid flex-1 grid-cols-1 bg-surface lg:min-h-0 ${seesSellerSide(viewer) ? "lg:grid-cols-[minmax(0,1.5fr)_minmax(17rem,1fr)_6rem_minmax(0,1.35fr)]" : "lg:grid-cols-[minmax(0,1fr)_6rem_minmax(0,1fr)]"}`}>
           <section aria-label="Seller" className="flex min-w-0 flex-col gap-3 p-4 lg:min-h-0 lg:px-5">
             {person("seller")}
             <Captions party="seller" language={languages.seller} captions={call.captions.seller} repeat={call.repeat} large={call.textOnly === "seller"} />
-            <FloorNudge deal={deal} language={languages.seller} />
+            {seesSellerSide(viewer) && <FloorNudge deal={deal} language={languages.seller} />}
             {hint("seller")}
             {talk("seller")}
           </section>
-          <DealCard deal={deal} />
+          {seesSellerSide(viewer) && <DealCard deal={deal} language={languages.seller} />}
           <SetuBridge status={call.status} repeat={call.repeat} languages={languages} waitingFor={deal.pending[0]?.party ?? null} />
           <section aria-label="Buyer" className="flex min-w-0 flex-col gap-3 p-4 lg:min-h-0 lg:px-5">
             {person("buyer")}
@@ -425,6 +471,7 @@ export function SplitCallScreen() {
           onClose={live.closeMicHelp}
         />
       )}
+      {endingCall && <EndCallDialog deal={deal} language={languages.seller} onBack={() => setEndingCall(false)} onEnd={leave} />}
       {showTranscript && <TranscriptDialog entries={call.transcript} languages={languages} onClose={() => setShowTranscript(false)} />}
       {settingsOpen && (
         <SettingsPanel settings={settings} server={onServer} onSave={handleSave} onClose={() => setSettingsOpen(false)} />
