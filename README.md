@@ -21,10 +21,14 @@ An electrode manufacturer in Ludhiana speaks Hindi. A distributor in Kolkata spe
 With Docker running:
 
 ```
-docker compose up
+git clone https://github.com/soy-sum/vyapaar-setu.git
+cd vyapaar-setu
+docker compose up --build
 ```
 
-Open http://localhost:3000. **No API keys and no `.env` file are needed.** After changing code or pulling updates, use `docker compose up --build`.
+The first build takes a few minutes. Port 3000 must be free.
+
+Open http://localhost:3000. **No API keys and no `.env` file are needed.**
 
 ## Try it in two minutes, without keys
 
