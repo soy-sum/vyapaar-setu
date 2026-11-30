@@ -41,6 +41,8 @@ interface CallView {
   transcript: TranscriptEntry[];
   status: CallStatus;
   hint: { party: Party; text: string } | null;
+  /** The side whose last line could not be voiced, so its caption is shown large. */
+  textOnly: Party | null;
   /** Languages this browser has no voice for. */
   silentLanguages: LanguageCode[];
   confirmedAt: number | null;
@@ -52,6 +54,7 @@ const fresh = (): CallView => ({
   transcript: [],
   status: { kind: "ready" },
   hint: null,
+  textOnly: null,
   silentLanguages: [],
   confirmedAt: null,
 });
@@ -65,6 +68,7 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
   const dealRef = useRef(view.deal);
   const nextId = useRef(1);
   const abort = useRef(new AbortController());
+  const speakingTo = useRef<Party | null>(null);
 
   const patch = useCallback((change: Partial<CallView>) => setView((current) => ({ ...current, ...change })), []);
 
@@ -82,7 +86,19 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
 
   useEffect(() => stop, [stop]);
 
-  const setStatus = useCallback((status: CallStatus) => patch({ status }), [patch]);
+  const setStatus = useCallback(
+    (status: CallStatus) => {
+      speakingTo.current = status.kind === "speaking" ? status.to : null;
+      // A new line or a new turn: the large caption has done its job.
+      patch(status.kind === "ready" || status.kind === "agreeing" ? { status } : { status, textOnly: null });
+    },
+    [patch],
+  );
+  /** The voice service failed for the line being spoken. */
+  const markTextOnly = useCallback(() => {
+    const party = speakingTo.current;
+    if (party) patch({ textOnly: party, hint: { party, text: "Voice unavailable, showing text" } });
+  }, [patch]);
   const setHint = useCallback((hint: CallView["hint"]) => patch({ hint }), [patch]);
 
   const caption = useCallback((party: Party, kind: Caption["kind"], text: string, language: LanguageCode) => {
@@ -164,7 +180,7 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
           caption(action.to, "translated", text, languages[action.to]);
           await play(text, languages[action.to], signal);
         } else {
-          if (action.type === "didnt_catch") setHint({ party: action.to, text: "Didn't catch that" });
+          if (action.type === "didnt_catch") setHint({ party: action.to, text: action.repeated ? "Move closer to the mic" : "Didn't catch that" });
           record({ who: "setu", [action.to]: text });
           await setuSays(action.to, text, signal);
         }
@@ -179,7 +195,7 @@ export function useCall(languages: Record<Party, LanguageCode>, voice: Voice) {
     ...view,
     getDeal: useCallback(() => dealRef.current, []),
     getSignal: useCallback(() => abort.current.signal, []),
-    stop, reset, setStatus, setHint, caption, play, greet, present, record,
+    stop, reset, setStatus, setHint, markTextOnly, caption, play, greet, present, record,
   };
 }
 

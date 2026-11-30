@@ -2,7 +2,7 @@
 
 **Never commit keys. The app must start without keys.**
 
-The full build spec is `docs/SPEC.md`. Build it chunk by chunk (section 13), one commit per chunk. Done: Chunks 1 to 3.
+The full build spec is `docs/SPEC.md`. Build it chunk by chunk (section 13), one commit per chunk. Done: Chunks 1 to 4.
 
 ## Product
 A voice-first web app for cross-language B2B sales calls (Scaler x Wispr "India Runs on Voice" hackathon, Round 2; due 30 Nov 2026, 11:59 pm IST). An MSME electrode manufacturer in Ludhiana (speaks Hindi) negotiates with a new distributor in Kolkata (speaks Bengali). Each speaks their own language. The app:
@@ -37,12 +37,12 @@ Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; n
 
 ## Folder map
 - `app/` page, layout, styles; `app/api/` has `health`, `stt`, `translate-extract`, `tts`
-- `components/` UI. recording in TalkButton comes with live mode
+- `components/` UI, one file per part of the screen
 - `lib/providers/` `SpeechToText`, `Translator`, `TextToSpeech`, `DealExtractor` interfaces; `sarvam.ts`, `llm.ts` (Gemini, OpenAI, Anthropic), `interpret-prompt.ts`, `http.ts` (timeouts, retries, safe errors); `index.ts` is the only place that picks a provider
 - `lib/deal/` deterministic deal engine, pure TypeScript with no APIs: `engine.ts` (rules), `state.ts`, `types.ts`, `pricing.ts` (units, floors, totals), `lines.ts` (puts actions into words), `quotation.ts`, `extraction.ts` (makes LLM output safe), `format.ts`
 - `lib/i18n/` `setu-lines.ts` (every Setu line in 6 languages) and `labels.ts` (screen labels). Hindi and Bengali must match `docs/SPEC.md`; Punjabi, Marathi and Kannada need native-speaker review
 - `lib/catalogue.ts` products, prices, floors, aliases
-- `lib/call/` runs a call on screen: `useCall.ts` (captions, transcript, playing engine actions in order) and `speech.ts` (browser voices). `useLiveCall.ts` (push-to-talk turns), `recorder.ts`, `live-voice.ts`, `latency.ts`
+- `lib/call/` runs a call on screen: `useCall.ts` (captions, transcript, playing engine actions in order) and `speech.ts` (browser voices). `useLiveCall.ts` (push-to-talk turns), `recorder.ts`, `live-voice.ts`, `latency.ts`, `failures.ts` (what each failure offers the user), `loudness.ts`
 - `lib/sample-deal/` keyless guided replay: only words and extractions are scripted, the real engine does the rest
 - `lib/server/` server-only key resolution, turn limit, responses
 - `lib/languages.ts` exactly 6: en, hi, bn, pa, mr, kn; `lib/headers.ts`, `lib/client-settings.ts` bring-your-own-key plumbing

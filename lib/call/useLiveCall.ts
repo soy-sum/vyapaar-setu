@@ -8,17 +8,28 @@ import { parseExtraction } from "@/lib/deal/extraction";
 import { otherParty, type Action, type EngineResult, type Party } from "@/lib/deal/types";
 import { SETU_LINES } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
-import { ApiError, callApi, newId } from "./api";
+import { callApi, newId } from "./api";
+import { describeFailure } from "./failures";
 import type { TurnTiming } from "./latency";
 import { LiveVoice } from "./live-voice";
+import { isSilent } from "./loudness";
 import { MicError, MIN_RECORDING_MS, Recorder, type MicProblem, type Recording } from "./recorder";
+import { speak as browserSpeak } from "./speech";
 import type { Call } from "./useCall";
 
-const MIC_MESSAGES: Record<MicProblem, string> = {
-  denied: "Microphone blocked. Allow it in the browser's address bar, or try the sample deal.",
-  missing: "No working microphone found. Plug one in, or try the sample deal.",
-  unsupported: "This browser cannot record here. Open the app on localhost or HTTPS, or try the sample deal.",
-};
+/** A turn that could not be finished. Kept so the same recording can be sent again. */
+interface FailedTurn {
+  id: string;
+  party: Party;
+  recording: Recording;
+  /** Set when speech-to-text had already worked. */
+  text: string | null;
+}
+
+export interface LiveProblem {
+  text: string;
+  kind: "retry" | "key" | "limit" | "other";
+}
 
 const MAX_TIMINGS = 50;
 
@@ -53,6 +64,10 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
   const [recording, setRecording] = useState<Party | null>(null);
   const [busy, setBusy] = useState(false);
   const [timings, setTimings] = useState<TurnTiming[]>([]);
+  const [problem, setProblem] = useState<LiveProblem | null>(null);
+  const [micProblem, setMicProblem] = useState<MicProblem | null>(null);
+  const [limitReached, setLimitReached] = useState(false);
+  const failed = useRef<FailedTurn | null>(null);
   const busyRef = useRef(false);
   const agreedRef = useRef(agreed);
   const recorder = useRef<Recorder | null>(null);
@@ -80,15 +95,28 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
     call.setStatus(agreedRef.current.seller && agreedRef.current.buyer ? { kind: "ready" } : { kind: "agreeing" });
   }
 
-  function showError(party: Party, error: unknown) {
-    const api = error instanceof ApiError ? error : new ApiError("UNKNOWN", "Something went wrong. Please try again.");
-    const text =
-      api.code === "TURN_LIMIT_REACHED"
-        ? SETU_LINES[languages[party]].turnLimit
-        : api.code === "KEY_NOT_SET"
-          ? "Live voice needs an API key. Add it in Settings, or try the sample deal."
-          : api.message;
-    call.setHint({ party, text });
+  /** Says what went wrong and what can be done. The deal itself is never touched. */
+  async function fail(turn: FailedTurn, error: unknown, signal: AbortSignal) {
+    const failure = describeFailure(error);
+    updateTiming(turn.id, { note: failure.code });
+    const { party } = turn;
+    if (failure.kind === "limit") {
+      const text = SETU_LINES[languages[party]].turnLimit;
+      setLimitReached(true);
+      setProblem({ kind: "limit", text });
+      call.caption(party, "setu", text, languages[party]);
+      call.setStatus({ kind: "speaking", to: party });
+      // The voice service counts against the same limit, so use the browser's voice.
+      await browserSpeak(text, languages[party], signal);
+      return;
+    }
+    failed.current = failure.kind === "retry" ? turn : null;
+    setProblem({ kind: failure.kind, text: failure.message });
+  }
+
+  function clearProblem() {
+    setProblem(null);
+    failed.current = null;
   }
 
   function addTiming(timing: TurnTiming) {
@@ -100,7 +128,7 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
   }
 
   /** Points the voice at a new turn, and records when its first sound is heard. */
-  function beginTurn(turnId: string, signal: AbortSignal, party: Party, endedAt: number | null) {
+  function beginTurn(turnId: string, signal: AbortSignal, endedAt: number | null) {
     live.turnId.current = turnId;
     live.signal.current = signal;
     live.voice.clear();
@@ -110,12 +138,15 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
       first = false;
       updateTiming(turnId, { ttsMs, firstAudioMs: endedAt === null ? null : performance.now() - endedAt });
     };
-    live.onFallback.current = () => call.setHint({ party, text: "Voice unavailable, showing text" });
+    live.onFallback.current = call.markTextOnly;
   }
 
   /** Must be called from a press, so the browser allows sound and the microphone. */
   async function start() {
     if (busyRef.current || started) return;
+    clearProblem();
+    setMicProblem(null);
+    setLimitReached(false);
     live.voice.unlock();
     call.reset();
     setAgreedNow({ seller: false, buyer: false });
@@ -132,11 +163,11 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
       setStarted(false);
       setBusyNow(false);
       call.setStatus({ kind: "ready" });
-      call.setHint({ party: "seller", text: MIC_MESSAGES[error instanceof MicError ? error.problem : "denied"] });
+      setMicProblem(error instanceof MicError ? error.problem : "denied");
       return;
     }
     if (signal.aborted) return;
-    beginTurn("greeting", signal, "seller", null);
+    beginTurn("greeting", signal, null);
     await call.greet(signal);
     if (!signal.aborted) setBusyNow(false);
   }
@@ -144,6 +175,9 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
   function end() {
     wanted.current = null;
     current.current = null;
+    clearProblem();
+    setMicProblem(null);
+    setLimitReached(false);
     call.reset();
     live.voice.clear();
     recorder.current?.close();
@@ -165,6 +199,12 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
     if (busyRef.current || current.current || wanted.current) return;
     live.voice.unlock();
     call.setHint(null);
+    // Speaking again replaces a turn that failed.
+    clearProblem();
+    if (limitReached) {
+      setProblem({ kind: "limit", text: SETU_LINES[languages[party]].turnLimit });
+      return;
+    }
     const mic = (recorder.current ??= new Recorder());
     wanted.current = party;
     if (!mic.ready) {
@@ -172,7 +212,7 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
         await mic.open();
       } catch (error) {
         wanted.current = null;
-        call.setHint({ party, text: MIC_MESSAGES[error instanceof MicError ? error.problem : "denied"] });
+        setMicProblem(error instanceof MicError ? error.problem : "denied");
         return;
       }
       if (wanted.current !== party) {
@@ -193,7 +233,8 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
         void handleTurn(party, result);
       });
     } catch {
-      call.setHint({ party, text: MIC_MESSAGES.missing });
+      mic.close();
+      setMicProblem("missing");
       idle();
     }
   }
@@ -213,37 +254,56 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
     await call.present(result, party, original, signal);
   }
 
-  async function handleTurn(party: Party, { audio, durationMs, endedAt }: Recording) {
+  function retry() {
+    const turn = failed.current;
+    if (!turn || busyRef.current || current.current) return;
+    live.voice.unlock();
+    setProblem(null);
+    failed.current = null;
+    void handleTurn(turn.party, { ...turn.recording, endedAt: performance.now() }, turn);
+  }
+
+  async function handleTurn(party: Party, recording: Recording, earlier?: FailedTurn) {
+    const { audio, durationMs, endedAt } = recording;
     const signal = call.getSignal();
-    const id = newId();
+    // A retry is still the same turn, so it does not use up another one.
+    const turn: FailedTurn = earlier ?? { id: newId(), party, recording, text: null };
+    const { id } = turn;
     const listener = otherParty(party);
     setBusyNow(true);
-    beginTurn(id, signal, party, endedAt);
-    addTiming({ id, party, at: Date.now(), sttMs: null, llmMs: null, ttsMs: null, firstAudioMs: null, note: "" });
+    beginTurn(id, signal, endedAt);
+    if (!earlier) addTiming({ id, party, at: Date.now(), sttMs: null, llmMs: null, ttsMs: null, firstAudioMs: null, note: "" });
     const options = { settings, turnId: id, signal };
 
     try {
-      if (durationMs < MIN_RECORDING_MS || audio.size === 0) {
-        updateTiming(id, { note: "too short" });
-        await present(didntCatch(call.getDeal(), party), party, "", signal);
-        if (!signal.aborted) call.setHint({ party, text: "Hold the button while you speak" });
+      call.setStatus({ kind: "understanding", party });
+      if (durationMs < MIN_RECORDING_MS || audio.size === 0 || (turn.text === null && (await isSilent(audio)))) {
+        if (signal.aborted) return;
+        updateTiming(id, { note: "too short or silent" });
+        const result = didntCatch(call.getDeal(), party);
+        await present(result, party, "", signal);
+        const repeated = result.state.failures[party] >= 2;
+        if (!signal.aborted && !repeated) call.setHint({ party, text: "Hold the button while you speak" });
         return;
       }
 
-      call.setStatus({ kind: "understanding", party });
-      const form = new FormData();
-      form.set("audio", audio);
-      form.set("language", languages[party]);
       let clock = performance.now();
-      const { text } = await callApi<{ text: string }>("/api/stt", form, options);
-      updateTiming(id, { sttMs: performance.now() - clock });
-      if (signal.aborted) return;
-      if (!text) {
-        updateTiming(id, { note: "nothing heard" });
-        await present(didntCatch(call.getDeal(), party), party, "", signal);
-        return;
+      if (turn.text === null) {
+        const form = new FormData();
+        form.set("audio", audio);
+        form.set("language", languages[party]);
+        const { text } = await callApi<{ text: string }>("/api/stt", form, options);
+        updateTiming(id, { sttMs: performance.now() - clock });
+        if (signal.aborted) return;
+        if (!text) {
+          updateTiming(id, { note: "nothing heard" });
+          await present(didntCatch(call.getDeal(), party), party, "", signal);
+          return;
+        }
+        turn.text = text;
+        call.caption(party, "own", text, languages[party]);
       }
-      call.caption(party, "own", text, languages[party]);
+      const { text } = turn;
 
       const agreeing = !(agreedRef.current.seller && agreedRef.current.buyer);
       const context = agreeing
@@ -276,9 +336,7 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
       const result = processTurn(call.getDeal(), { id, party, at: Date.now(), extraction });
       await present(result, party, text, signal);
     } catch (error) {
-      if (signal.aborted) return;
-      updateTiming(id, { note: error instanceof ApiError ? error.code : "error" });
-      showError(party, error);
+      if (!signal.aborted) await fail(turn, error, signal);
     } finally {
       if (!signal.aborted) {
         setBusyNow(false);
@@ -291,7 +349,7 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
     if (busyRef.current || recording) return;
     const signal = call.getSignal();
     setBusyNow(true);
-    beginTurn(newId(), signal, "seller", null);
+    beginTurn(newId(), signal, null);
     await present(requestClose(call.getDeal(), "seller"), "seller", "", signal);
     if (!signal.aborted) {
       setBusyNow(false);
@@ -310,6 +368,12 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
     end,
     agree,
     closeDeal,
+    problem,
+    dismissProblem: () => setProblem(null),
+    retry,
+    micProblem,
+    closeMicHelp: () => setMicProblem(null),
+    limitReached,
     beginRecording,
     endRecording,
   };

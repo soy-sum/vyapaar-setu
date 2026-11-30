@@ -12,15 +12,16 @@ const BUTTON = "rounded border border-current px-3 py-1 font-semibold";
 interface Props {
   mode: Mode;
   sample: boolean;
+  limitReached: boolean;
   onOpenSettings: () => void;
   onStartSample: () => void;
   onExitSample: () => void;
 }
 
-export function KeyBanner({ mode, sample, onOpenSettings, onStartSample, onExitSample }: Props) {
+export function KeyBanner({ mode, sample, limitReached, onOpenSettings, onStartSample, onExitSample }: Props) {
   const tone = sample
     ? "bg-seller-soft text-seller"
-    : mode === "live"
+    : mode === "live" && !limitReached
       ? "bg-buyer-soft text-buyer"
       : mode === "checking"
         ? "bg-white text-muted"
@@ -28,7 +29,11 @@ export function KeyBanner({ mode, sample, onOpenSettings, onStartSample, onExitS
   return (
     <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2 text-sm sm:px-6 ${tone}`}>
       <p role="status" className="font-semibold">
-        {sample ? "Sample deal — scripted conversation, no API key needed." : MESSAGES[mode]}
+        {sample
+          ? "Sample deal — scripted conversation, no API key needed."
+          : limitReached
+            ? "Live: the turn limit for this session is reached. The sample deal has no limit."
+            : MESSAGES[mode]}
       </p>
       <div className="flex flex-wrap gap-2">
         {sample ? (

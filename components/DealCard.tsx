@@ -21,17 +21,22 @@ const EDGES: Partial<Record<FieldStatus, string>> = {
   conflict: "ring-2 ring-alert-ink",
 };
 
-function Field({ label, refTo, field, language }: {
+function Field({ label, refTo, field, language, asked = false }: {
   label: string;
   refTo: FieldRef;
   field: DealField<FieldValue>;
   language: LanguageCode;
+  /** Setu is waiting for this before it can close the deal. */
+  asked?: boolean;
 }) {
   return (
-    <div className={`min-w-0 rounded-lg px-2 py-1.5 ${EDGES[field.status] ?? ""}`}>
+    <div className={`min-w-0 rounded-lg px-2 py-1.5 ${EDGES[field.status] ?? (asked ? EDGES.needs_clarification : "")}`}>
       <dt className="text-xs text-muted">{label}</dt>
       <dd className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-semibold tabular-nums">
         {field.value === null ? <span aria-label="not set">–</span> : renderValue(refTo, field.value, language)}
+        {field.status === "empty" && asked && (
+          <span className={`rounded px-1.5 text-xs font-normal ${TONES.needs_clarification}`}>?</span>
+        )}
         {field.status !== "empty" && (
           <span className={`rounded px-1.5 text-xs font-normal ${TONES[field.status]}`}>{LABELS[language].status[field.status]}</span>
         )}
@@ -45,6 +50,8 @@ export function DealCard({ deal, language }: { deal: DealState; language: Langua
   const { fields } = SETU_LINES[language];
   const totals = computeTotals(deal);
   const confirmed = deal.phase === "confirmed";
+  const { asked } = deal;
+  const askedLine = (lineId: string, field: string) => Boolean(asked && "lineId" in asked && asked.lineId === lineId && asked.field === field);
 
   return (
     <section
@@ -63,14 +70,17 @@ export function DealCard({ deal, language }: { deal: DealState; language: Langua
         const history = priceHistory(deal, line.id);
         const amount = lineTotal(line);
         return (
-          <div key={line.id} className="border-t border-line px-2 py-2">
+          <div
+            key={line.id}
+            className={`border-t border-line px-2 py-2 ${askedLine(line.id, "product") || askedLine(line.id, "size") ? "bg-notice" : ""}`}
+          >
             <div className="flex items-baseline justify-between gap-2 px-2">
               <h4 className="text-sm font-semibold">{lineLabel(line)}</h4>
               {amount !== null && <span className="text-sm tabular-nums">{formatINR(amount)}</span>}
             </div>
             <dl className="grid grid-cols-2">
-              <Field label={fields.quantity} refTo={{ lineId: line.id, field: "quantity" }} field={line.quantity} language={language} />
-              <Field label={fields.price} refTo={{ lineId: line.id, field: "price" }} field={line.price} language={language} />
+              <Field label={fields.quantity} refTo={{ lineId: line.id, field: "quantity" }} field={line.quantity} language={language} asked={askedLine(line.id, "quantity")} />
+              <Field label={fields.price} refTo={{ lineId: line.id, field: "price" }} field={line.price} language={language} asked={askedLine(line.id, "price")} />
             </dl>
             {history.length > 1 && (
               <p className="px-2 text-xs text-muted tabular-nums">
@@ -92,7 +102,7 @@ export function DealCard({ deal, language }: { deal: DealState; language: Langua
 
       <dl className="grid grid-cols-2 border-t border-line px-2 py-1">
         {TERM_NAMES.map((term) => (
-          <Field key={term} label={fields[term]} refTo={{ term }} field={deal.terms[term] as DealField<FieldValue>} language={language} />
+          <Field key={term} label={fields[term]} refTo={{ term }} field={deal.terms[term] as DealField<FieldValue>} language={language} asked={Boolean(asked && "term" in asked && asked.term === term)} />
         ))}
       </dl>
 

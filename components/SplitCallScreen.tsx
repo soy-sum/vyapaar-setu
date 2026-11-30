@@ -16,10 +16,12 @@ import { DebugPanel } from "./DebugPanel";
 import { DealCard } from "./DealCard";
 import { FloorNudge } from "./FloorNudge";
 import { KeyBanner, type Mode } from "./KeyBanner";
+import { MicHelp } from "./MicHelp";
 import { ApproveButton, ReadBack } from "./ReadBack";
 import { SettingsPanel } from "./SettingsPanel";
 import { StatusStrip } from "./StatusStrip";
 import { TalkButton, type TalkState } from "./TalkButton";
+import { Toast, type ToastAction } from "./Toast";
 import { WhatsAppMock } from "./WhatsAppMock";
 
 const SIDES: { party: Party; title: string; place: string }[] = [
@@ -122,6 +124,20 @@ export function SplitCallScreen() {
     setNotice({ party, text });
   }
 
+  function problemActions(): ToastAction[] {
+    const trySample = { label: "Try the sample deal", onClick: startSample };
+    switch (live.problem?.kind) {
+      case "retry":
+        return [{ label: "Try again", onClick: live.retry }];
+      case "key":
+        return [{ label: "Open Settings", onClick: () => setSettingsOpen(true) }, trySample];
+      case "limit":
+        return [trySample];
+      default:
+        return [];
+    }
+  }
+
   function guide(): string {
     const { status } = call;
     if (sampleOn) {
@@ -175,6 +191,7 @@ export function SplitCallScreen() {
       <KeyBanner
         mode={mode}
         sample={sampleOn}
+        limitReached={live.limitReached}
         onOpenSettings={() => setSettingsOpen(true)}
         onStartSample={startSample}
         onExitSample={exitSample}
@@ -221,7 +238,7 @@ export function SplitCallScreen() {
               </label>
             </div>
 
-            <Captions party={party} captions={call.captions[party]} />
+            <Captions party={party} captions={call.captions[party]} large={call.textOnly === party} />
             {party === "seller" && <FloorNudge deal={deal} language={languages.seller} />}
             <ReadBack deal={deal} party={party} language={languages[party]} />
             {party === "seller" && (
@@ -262,6 +279,18 @@ export function SplitCallScreen() {
         actions={stripActions()}
       />
 
+      {live.problem && <Toast text={live.problem.text} actions={problemActions()} onClose={live.dismissProblem} />}
+      {live.micProblem && (
+        <MicHelp
+          problem={live.micProblem}
+          onRetry={() => {
+            live.closeMicHelp();
+            if (!live.inCall) void live.start();
+          }}
+          onSample={startSample}
+          onClose={live.closeMicHelp}
+        />
+      )}
       {quotation && (
         <WhatsAppMock
           quotation={quotation}

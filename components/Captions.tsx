@@ -4,12 +4,19 @@ import { useEffect, useRef } from "react";
 import type { Caption } from "@/lib/call/useCall";
 import type { Party } from "@/lib/deal/types";
 
-export function Captions({ party, captions }: { party: Party; captions: Caption[] }) {
+interface Props {
+  party: Party;
+  captions: Caption[];
+  /** Show the newest line large, because it could not be voiced. */
+  large: boolean;
+}
+
+export function Captions({ party, captions, large }: Props) {
   const list = useRef<HTMLOListElement>(null);
 
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [captions.length]);
+  }, [captions.length, large]);
 
   if (captions.length === 0) {
     return (
@@ -27,11 +34,11 @@ export function Captions({ party, captions }: { party: Party; captions: Caption[
       aria-live="polite"
       className="h-64 shrink-0 space-y-2 overflow-y-auto rounded-xl bg-white/60 p-3 md:h-auto md:min-h-40 md:flex-1 md:basis-0"
     >
-      {captions.map((caption) => (
+      {captions.map((caption, index) => (
         <li key={caption.id} className={`flex ${caption.kind === "own" ? "justify-end" : "justify-start"}`}>
           <p
             lang={caption.language}
-            className={`max-w-[88%] rounded-2xl px-4 py-2 text-lg leading-relaxed ${
+            className={`max-w-[88%] rounded-2xl px-4 py-2 leading-relaxed ${large && index === captions.length - 1 ? "text-2xl font-semibold ring-4 ring-notice-edge" : "text-lg"} ${
               caption.kind === "own"
                 ? party === "seller" ? "bg-seller text-white" : "bg-buyer text-white"
                 : caption.kind === "setu"
