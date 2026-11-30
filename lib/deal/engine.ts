@@ -16,6 +16,7 @@ import {
 export { createDeal };
 
 const MIN_CONFIDENCE = 0.5;
+const NO_TERMS: ExtractedTerms = { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null };
 
 type PendingOf<K extends Pending["kind"]> = Extract<Pending, { kind: K }>;
 type NewPending = Pending extends infer P ? (P extends Pending ? Omit<P, "id" | "party"> : never) : never;
@@ -47,6 +48,8 @@ export function processTurn(previous: DealState, turn: Turn): EngineResult {
   const before = state.history.length;
   const hadQuestions = hasQuestions(state, party);
   const answer = hadQuestions ? answerQuestions(work) : { answered: false, items: extraction.items, terms: extraction.terms };
+  // "1380 nahi chalega" is not the speaker's own offer of 1380.
+  if (intent === "reject") Object.assign(answer, { items: [], terms: NO_TERMS });
   applyItems(work, answer.items);
   applyTerms(work, answer.terms);
 

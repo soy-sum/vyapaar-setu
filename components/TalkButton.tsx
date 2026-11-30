@@ -126,7 +126,8 @@ export function TalkButton({ party, language, state, again, onPress, hold, micSt
       className={`flex min-h-[84px] w-full items-center justify-center gap-3 rounded-2xl px-5 py-3 text-xl font-semibold select-none ${hold ? "touch-none" : ""} ${look}`}
     >
       {state === "idle" && <MicIcon className="size-6" />}
-      {recording && (
+      {recording && !hold && <Waveform active className="bg-white" />}
+      {recording && hold && (
         <>
           <span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border-2 border-white bg-bad-edge" />
           <MicLevel stream={micStream?.() ?? null} />
@@ -134,8 +135,8 @@ export function TalkButton({ party, language, state, again, onPress, hold, micSt
       )}
       {state === "speaking" && <Waveform active className="bg-white" />}
       <span lang={language}>
-        {state === "idle" && (again ? labels.sayAgain : labels.hold)}
-        {recording && labels.listening}
+        {state === "idle" && (!hold ? labels.play : again ? labels.sayAgain : labels.hold)}
+        {recording && (hold ? labels.listening : labels.names[party])}
         {state === "understanding" && labels.understanding}
         {state === "speaking" && labels.setuSpeaking}
         {state === "disabled" && fill(labels.turnOf, { name: labels.names[otherParty(party)] })}

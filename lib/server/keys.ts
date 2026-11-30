@@ -55,6 +55,11 @@ export function resolveKeys(headers: Headers): ResolvedKeys {
   return { sarvam: env.sarvam ?? own.sarvam, llm: env.llm ?? own.llm };
 }
 
+/** Is this caller using their own key for that service? */
+export function usesOwnKey(service: "sarvam" | "llm"): boolean {
+  return fromEnv()[service] === null;
+}
+
 /** Booleans only: safe to return to the browser. */
 export function keyPresence(headers: Headers) {
   const env = fromEnv();

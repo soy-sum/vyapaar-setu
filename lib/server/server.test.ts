@@ -131,3 +131,21 @@ describe("turn limit", () => {
     expect(takeTurn(id, "b", 7 * 60 * 60 * 1000)).toBe(true);
   });
 });
+
+describe("turn limit fairness", () => {
+  it("does not limit people using their own keys, but still refuses other websites", () => {
+    vi.stubEnv("MAX_TURNS_PER_SESSION", "1");
+    const cookie = `vs_session=${session()}`;
+    for (const turn of ["a", "b", "c"]) expect(checkTurnLimit(new Headers({ cookie, [HEADERS.turn]: turn }), true)).toBeNull();
+    expect(checkTurnLimit(new Headers({ "sec-fetch-site": "cross-site" }), true)?.status).toBe(403);
+  });
+
+  it("lifts six hours after the last allowed call, even if someone keeps trying", () => {
+    vi.stubEnv("MAX_TURNS_PER_SESSION", "1");
+    const id = session();
+    const hour = 60 * 60 * 1000;
+    expect(takeTurn(id, "a", 0)).toBe(true);
+    for (let now = hour; now <= 6 * hour; now += hour) expect(takeTurn(id, "b", now)).toBe(false);
+    expect(takeTurn(id, "b", 6 * hour + 1)).toBe(true);
+  });
+});

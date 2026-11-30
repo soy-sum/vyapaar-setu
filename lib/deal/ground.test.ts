@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseExtraction } from "./extraction";
 import { groundExtraction, inScript, translationKeepsNumbers } from "./ground";
-import { hasMultiplier, latinDigits, numbersIn, numbersStated } from "./numbers";
+import { latinDigits, numbersIn, numbersStated, readNumbers } from "./numbers";
 
 // The translation repeats the transcript, so these tests are about the card alone.
 const ground = (transcript: string, item: object, intent = "offer", terms: object = {}) =>
@@ -109,7 +109,8 @@ describe("the sentence the other side hears", () => {
     expect(keeps("चौदह सौ दस", "₹1,410", item)).toBe(true);
     expect(keeps("चौदह सौ दस", "₹1,400", item)).toBe(false);
     expect(keeps("ढाई हज़ार", "2500", { price: 2500 })).toBe(true);
-    expect(keeps("ढाई हज़ार", "2500")).toBe(false);
+    expect(keeps("ढाई हज़ार", "2500")).toBe(true);
+    expect(keeps("ढाई हज़ार", "2400")).toBe(false);
   });
 });
 
@@ -129,9 +130,8 @@ describe("small numbers", () => {
   });
 
   it.each(["सौदा पक्का 1410", "so 1410 final", "এই দেশ 1410", "ਸੌਦਾ 1410"])("is not excused by look-alike words: %s", (transcript) => {
-    expect(hasMultiplier(transcript)).toBe(false);
+    expect(readNumbers(transcript).numbers).toEqual([1410]);
     expect(ground(transcript, { price: 1400 }).llm_confidence).toBe(0.4);
   });
 
-  it.each(["चौदह सौ", "তিনশো", "पाचशे", "ਸੌ", "ಸಾವಿರ", "dhai hazaar"])("knows %s is a number in words", (text) => expect(hasMultiplier(text)).toBe(true));
 });

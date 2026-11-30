@@ -43,7 +43,7 @@ Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; n
 - `lib/i18n/` `setu-lines.ts` (every Setu line in 6 languages) and `labels.ts` (screen labels). Hindi and Bengali must match `docs/SPEC.md`; Punjabi, Marathi and Kannada need native-speaker review
 - `lib/catalogue.ts` products, prices, floors, aliases
 - `lib/call/` runs a call on screen: `useCall.ts` (captions, transcript, playing engine actions in order) and `speech.ts` (browser voices). `useLiveCall.ts` (push-to-talk turns), `recorder.ts`, `live-voice.ts`, `latency.ts`, `failures.ts` (what each failure offers the user), `loudness.ts`, `useTalkKeys.ts` (Space = seller, Enter = buyer)
-- `lib/sample-deal/` keyless guided replay: only words and extractions are scripted, the real engine does the rest
+- `lib/sample-deal/` keyless guided replay: only words and extractions are scripted, the real engine does the rest. Every line has a recording in `public/sample` (a test checks); after changing wording run `npm run sample:audio`
 - `lib/server/` server-only key resolution, session cookie, turn limit, responses
 - `lib/languages.ts` exactly 6: en, hi, bn, pa, mr, kn; `lib/headers.ts`, `lib/client-settings.ts` bring-your-own-key plumbing
 

@@ -10,6 +10,7 @@
     "build": "next build",
     "start": "next start -p 3000",
     "test": "vitest run",
+    "sample:audio": "node --env-file=.env node_modules/vitest/vitest.mjs run --config vitest.audio.config.mts",
     "sarvam:check": "node --env-file=.env scripts/sarvam-check.mjs",
     "typecheck": "tsc --noEmit"
   },

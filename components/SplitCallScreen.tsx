@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EMPTY_SETTINGS, loadSettings, saveSettings, settingsHeaders, type ClientSettings } from "@/lib/client-settings";
-import { skipSpeech, speak } from "@/lib/call/speech";
+import { skipSpeech } from "@/lib/call/speech";
 import { useCall } from "@/lib/call/useCall";
 import { useLiveCall, useLiveVoice } from "@/lib/call/useLiveCall";
 import { useTalkKeys } from "@/lib/call/useTalkKeys";
@@ -12,6 +12,7 @@ import type { Party } from "@/lib/deal/types";
 import { getLanguage, LANGUAGES, type LanguageCode } from "@/lib/languages";
 import { PEOPLE } from "@/lib/people";
 import { SAMPLE_LANGUAGES } from "@/lib/sample-deal/script";
+import { SAMPLE_VOICE } from "@/lib/sample-deal/voice";
 import { useSampleDeal } from "@/lib/sample-deal/useSampleDeal";
 import { Captions } from "./Captions";
 import { DealCard } from "./DealCard";
@@ -33,8 +34,6 @@ import { TranscriptDialog } from "./TranscriptDialog";
 
 type Mode = "checking" | "live" | "no_key" | "offline";
 
-const BROWSER_VOICE = { speak };
-
 export function SplitCallScreen() {
   const [mode, setMode] = useState<Mode>("checking");
   const [settings, setSettings] = useState<ClientSettings>(EMPTY_SETTINGS);
@@ -51,7 +50,7 @@ export function SplitCallScreen() {
   const [conversation, setConversation] = useState(false);
   const languages = sampleOn ? SAMPLE_LANGUAGES : chosen;
   const liveVoice = useLiveVoice(settings);
-  const call = useCall(languages, sampleOn ? BROWSER_VOICE : liveVoice.voice);
+  const call = useCall(languages, sampleOn ? SAMPLE_VOICE : liveVoice.voice);
   const sample = useSampleDeal(call);
   const live = useLiveCall(call, liveVoice, settings, languages);
   const { deal } = call;
@@ -318,6 +317,7 @@ export function SplitCallScreen() {
           onLanguage={chooseLanguage}
           message={storageBlocked ? "This browser blocked storage, so your keys last only until you reload." : startMessage()}
           notice={notice}
+          sampleFirst={mode !== "live"}
           onStartLive={startLive}
           onStartSample={startSample}
         />

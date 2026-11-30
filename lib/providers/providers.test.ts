@@ -174,7 +174,7 @@ describe("LLM providers", () => {
   });
 
   it("removes a unit the model invented", async () => {
-    replies = [json({ choices: [{ message: { content: JSON.stringify({ ...EXTRACTED, items: [{ ...EXTRACTED.items[0], product_code: "6013", price_unit: "per_box" }] }) } }] })];
+    replies = [json({ choices: [{ message: { content: JSON.stringify({ ...EXTRACTED, translation: "6013 3.15 ঠিক আছে 1450", items: [{ ...EXTRACTED.items[0], product_code: "6013", price_unit: "per_box" }] }) } }] })];
     const { items } = await new LlmProvider({ provider: "openai", apiKey: SECRET, model: "u" }).extract({ ...INPUT, text: "6013 का 3.15, चौदह सौ पचास" });
     expect(items[0]).toMatchObject({ product_code: "E6013", price: 1450, price_unit: null });
   });

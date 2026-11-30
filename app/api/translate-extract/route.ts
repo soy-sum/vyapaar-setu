@@ -1,7 +1,7 @@
 import { isLanguageCode } from "@/lib/languages";
 import { createDealExtractor } from "@/lib/providers";
 import { badRequest, checkTurnLimit, keyNotSet, respond } from "@/lib/server/http";
-import { resolveKeys } from "@/lib/server/keys";
+import { resolveKeys, usesOwnKey } from "@/lib/server/keys";
 
 const MAX_TEXT = 2000;
 const MAX_CONTEXT = 4000;
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
   if (party !== "seller" && party !== "buyer") return badRequest("party must be seller or buyer");
 
   return (
-    checkTurnLimit(request.headers) ??
+    checkTurnLimit(request.headers, usesOwnKey("llm")) ??
     respond(() => createDealExtractor(llm).extract({ text, from, to, party, context }))
   );
 }

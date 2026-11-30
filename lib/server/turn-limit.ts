@@ -25,15 +25,16 @@ export function takeTurn(sessionId: string, turnId: string, now = Date.now()): b
   if (session && now - session.lastSeen > SESSION_TTL_MS) session = undefined;
   if (!session) session = { turns: new Map(), lastSeen: now };
 
+  // A refused call does not extend the session, so the limit does lift in the end.
+  const calls = session.turns.get(turnId) ?? 0;
+  if (calls === 0 && session.turns.size >= maxTurns()) return false;
+  if (calls >= MAX_CALLS_PER_TURN) return false;
+
   // Re-inserting keeps the map ordered by last use, so the first entry is the oldest.
   session.lastSeen = now;
   sessions.delete(sessionId);
   sessions.set(sessionId, session);
   if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value!);
-
-  const calls = session.turns.get(turnId) ?? 0;
-  if (calls === 0 && session.turns.size >= maxTurns()) return false;
-  if (calls >= MAX_CALLS_PER_TURN) return false;
   session.turns.set(turnId, calls + 1);
   return true;
 }

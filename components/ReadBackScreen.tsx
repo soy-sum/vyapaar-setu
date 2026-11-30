@@ -7,6 +7,7 @@ import { canApprove, priceHistory } from "@/lib/deal/state";
 import type { DealState, Party, Price } from "@/lib/deal/types";
 import { getLanguage, type LanguageCode } from "@/lib/languages";
 import { PEOPLE } from "@/lib/people";
+import { FloorNudge } from "./FloorNudge";
 import { Avatar, Chip, PRIMARY, SECONDARY, TickIcon } from "./Icons";
 
 interface Props {
@@ -57,6 +58,7 @@ export function ReadBackScreen({ deal, languages, captions, transcript, confirme
                 Setu read to {PEOPLE[party].name} · <span lang={language}>{getLanguage(language).native}</span>
               </h3>
               <p lang={language} className="mt-3 text-[17px] leading-relaxed">{readBack}</p>
+              {party === "seller" && <div className="mt-3"><FloorNudge deal={deal} language={language} /></div>}
               {latest && !yes && (
                 <p lang={language} className="mt-3 rounded-xl border border-attention-edge bg-attention px-4 py-2 text-attention-strong">{latest.text}</p>
               )}

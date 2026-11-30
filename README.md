@@ -31,7 +31,7 @@ Open http://localhost:3000. **No API keys and no `.env` file are needed.** After
 2. Press whichever talk button is highlighted: **Space** for the seller, **Enter** for the buyer.
 3. Watch for the amber price with no unit, the private floor warning, the "didn't catch that" turn, the read-back and the quotation. The total is ₹8,56,680.
 
-The words are scripted. Every question, warning, read-back and total comes from the real deal engine. It uses your browser's own Hindi and Bengali voices where it has them, and shows text where it does not.
+The words are scripted. Every question, warning, read-back and total comes from the real deal engine. The voices are recorded once with Sarvam (`public/sample`), so it has sound in any browser.
 
 Without keys you also get the full screen, the language pickers, Settings, and `GET /api/health`, which says which keys are present (true or false only). Live voice says clearly that a key is needed.
 
@@ -51,7 +51,7 @@ You need a [Sarvam](https://www.sarvam.ai) key and an LLM key (Gemini is the one
 | `LLM_MODEL` | Optional for Gemini (default `gemini-3.5-flash-lite`) |
 | `SARVAM_STT_MODEL` | Optional (default `saaras:v4`) |
 | `SARVAM_TTS_MODEL`, `SARVAM_TTS_SPEAKER` | Optional (default `bulbul:v3` and its own speaker) |
-| `MAX_TURNS_PER_SESSION` | Live turns per browser session (default 40) |
+| `MAX_TURNS_PER_SESSION` | Live turns per browser session on this server's keys (default 40). People using their own keys are not limited |
 
 Then select **Start live call**, allow the microphone, and have each side say yes (or select **Start**). **Hold** a talk button while you speak, or tap to start and tap to send. Space talks for the seller and Enter for the buyer. The microphone needs `localhost` or an `https://` address.
 
@@ -62,7 +62,7 @@ hold to talk -> Sarvam speech-to-text -> one LLM call: translate + extract
              -> ground check -> deal engine -> Sarvam voice to the right side
 ```
 
-- **Numbers spoken to the other side are checked against the transcript and corrected from the deal record.** [`lib/deal/ground.ts`](lib/deal/ground.ts) compares every number in the translation with every number in the transcript, in any of our scripts. On a mismatch the LLM gets one retry. If it is still wrong, its sentence is not spoken: Setu says the deal's own values from fixed templates, and shows the LLM's sentence greyed out and tagged. If the deal record cannot cover what was said, Setu asks the speaker to repeat. Units that were not said are removed. Where a transcript spells large numbers only in words, the translation is compared with the deal record, and the read-back confirms it.
+- **Numbers spoken to the other side are checked against the transcript and corrected from the deal record.** [`lib/deal/ground.ts`](lib/deal/ground.ts) compares every number in the translation with every number in the transcript, in any of our scripts. On a mismatch the LLM gets one retry. If it is still wrong, its sentence is not spoken: Setu says the deal's own values from fixed templates, and shows the LLM's sentence greyed out and tagged. If the deal record cannot cover what was said, Setu asks the speaker to repeat. Units that were not said are removed. Number words are read too (all of 1 to 99, hundreds, thousands and lakhs in Hindi and Bengali; the common ones in the other languages). If some could not be read, the green "Numbers checked" line is not shown. The check compares the numbers themselves, not which item each belongs to: the read-back, confirmed by both sides, is what settles that.
 - **The deal engine is plain TypeScript** with no AI in it: [`lib/deal/engine.ts`](lib/deal/engine.ts). Units, floors, conflicts, totals and read-backs are all rules.
 - **Setu's own lines are fixed templates** in six languages: [`lib/i18n/setu-lines.ts`](lib/i18n/setu-lines.ts).
 - **Providers can be swapped** in one place: [`lib/providers/index.ts`](lib/providers/index.ts).
@@ -82,6 +82,7 @@ npm install
 npm run dev
 npm test
 npm run sarvam:check   # with keys in .env: one real Sarvam call
+npm run sample:audio   # with keys in .env: records any missing sample lines
 ```
 
 Needs Node 20.18.1 or newer. Built with Next.js, TypeScript and Tailwind CSS. Fonts are bundled, so nothing loads from the internet except the voice and LLM calls.

@@ -14,9 +14,11 @@ export const keyNotSet = () => errorResponse(401, "KEY_NOT_SET");
 export const badRequest = (message: string) => errorResponse(400, "BAD_REQUEST", message);
 
 /** Returns a response to send back when this call may not go ahead, else null. */
-export function checkTurnLimit(headers: Headers): Response | null {
+export function checkTurnLimit(headers: Headers, ownKey = false): Response | null {
   // Another website must not spend this server's keys through a visitor's browser.
   if (headers.get("sec-fetch-site") === "cross-site") return errorResponse(403, "FORBIDDEN");
+  // The limit protects this server's keys. People spending their own are not limited.
+  if (ownKey) return null;
   const turn = headers.get(HEADERS.turn)?.slice(0, 64) || crypto.randomUUID();
   if (takeTurn(turnOwner(headers), turn)) return null;
   return errorResponse(

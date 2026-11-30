@@ -1,7 +1,7 @@
 import { translationKeepsNumbers } from "@/lib/deal/ground";
 import { formatINR, formatNumber } from "@/lib/deal/format";
 import { renderTerm } from "@/lib/deal/lines";
-import { numbersIn } from "@/lib/deal/numbers";
+import { numbersIn, readable } from "@/lib/deal/numbers";
 import { getField, getLine } from "@/lib/deal/state";
 import type { DealState, Extraction, FieldRef, Price, Quantity } from "@/lib/deal/types";
 import { fill, SETU_LINES } from "@/lib/i18n/setu-lines";
@@ -12,7 +12,8 @@ const days = (count: number, language: LanguageCode) => fill(SETU_LINES[language
 
 /**
  * What to show under a translation that contains numbers. Runs the real check on the real
- * words, so the line only ever appears when the numbers do match.
+ * words, and needs every number in them to have been readable. It compares the numbers, not
+ * which thing each belongs to: the read-back is what confirms that.
  */
 export function checkedNumbers(
   extraction: Extraction | undefined,
@@ -21,7 +22,7 @@ export function checkedNumbers(
   language: LanguageCode,
 ): string[] | undefined {
   if (!extraction || numbersIn(spoken).length === 0) return undefined;
-  if (extraction.numbers !== "checked" || !translationKeepsNumbers(extraction, transcript)) return undefined;
+  if (extraction.numbers !== "checked" || !readable(transcript) || !translationKeepsNumbers(extraction, transcript)) return undefined;
   const shown = unique([
     ...extraction.items.flatMap((item) => [
       ...(item.price === null ? [] : [formatINR(item.price)]),

@@ -1,4 +1,7 @@
+import { existsSync } from "node:fs";
 import { expect, it } from "vitest";
+import recorded from "./audio.json";
+import { sampleLines } from "./lines";
 import { createDeal, didntCatch, processTurn } from "@/lib/deal/engine";
 import { renderAction } from "@/lib/deal/lines";
 import { floorBreaches } from "@/lib/deal/pricing";
@@ -46,4 +49,13 @@ it("plays the whole sample through the real engine and lands on the spec's total
 
 it("refuses to quote a deal that is not confirmed", () => {
   expect(() => buildQuotation(createDeal(), 0)).toThrow();
+});
+
+it("has a recording for every line that is heard", () => {
+  const missing = sampleLines().filter(({ text, language }) => {
+    const file = (recorded as Record<string, string>)[`${language}|${text}`];
+    return !file || !existsSync(`public/sample/${file}`);
+  });
+  // If wording changed, run: npm run sample:audio
+  expect(missing).toEqual([]);
 });

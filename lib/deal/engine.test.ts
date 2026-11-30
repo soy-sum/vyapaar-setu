@@ -534,3 +534,15 @@ describe("Indian number formatting", () => {
 
   it("adds the rupee sign", () => expect(formatINR(856680)).toBe("₹8,56,680"));
 });
+
+describe("refusals", () => {
+  it("a refused price is not the speaker's own offer", () => {
+    const c = call();
+    c.seller("offer", [{ ...B, ...box(1450) }]);
+    c.buyer("counter_offer", [{ ...B, ...box(1380) }]);
+    expect(types(c.seller("reject", [{ ...B, ...box(1380) }], { credit_days: 45 }))).toEqual(["deliver"]);
+    expect(c.state.lines[0].price).toMatchObject({ value: { amount: 1380, unit: "per_box" }, by: "buyer" });
+    expect(c.state.terms.creditDays.value).toBeNull();
+    expect(priceHistory(c.state, c.state.lines[0].id)).toHaveLength(2);
+  });
+});

@@ -167,7 +167,7 @@ export function useLiveCall(call: Call, live: Live, settings: ClientSettings, la
       return;
     }
     if (signal.aborted) return;
-    beginTurn("greeting", signal, null);
+    beginTurn(newId(), signal, null);
     await call.greet(signal);
     if (!signal.aborted) setBusyNow(false);
   }

@@ -1,7 +1,7 @@
 import { isLanguageCode } from "@/lib/languages";
 import { createTextToSpeech } from "@/lib/providers";
 import { badRequest, checkTurnLimit, keyNotSet, respond } from "@/lib/server/http";
-import { resolveKeys } from "@/lib/server/keys";
+import { resolveKeys, usesOwnKey } from "@/lib/server/keys";
 
 const MAX_TEXT = 1500;
 
@@ -18,7 +18,7 @@ export async function POST(request: Request) {
   if (!isLanguageCode(language)) return badRequest("language is not supported");
 
   return (
-    checkTurnLimit(request.headers) ??
+    checkTurnLimit(request.headers, usesOwnKey("sarvam")) ??
     respond(() => createTextToSpeech(sarvam).synthesize({ text, language }))
   );
 }

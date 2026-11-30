@@ -10,9 +10,13 @@ interface Props {
   /** Why live calls are not ready, if they are not. */
   message: string | null;
   notice: string | null;
+  /** With no keys the sample deal is the way in, so it comes first. */
+  sampleFirst: boolean;
   onStartLive: () => void;
   onStartSample: () => void;
 }
+
+const OUTLINE = "min-h-11 rounded-[10px] border border-seller bg-surface px-5 py-2.5 font-semibold text-seller hover:bg-seller-tint";
 
 const STEPS = [
   ["Hold to speak", "Space for the seller, Enter for the buyer."],
@@ -20,7 +24,7 @@ const STEPS = [
   ["Both confirm, deal writes itself", "Quotation on WhatsApp, in each language."],
 ] as const;
 
-export function StartScreen({ languages, onLanguage, message, notice, onStartLive, onStartSample }: Props) {
+export function StartScreen({ languages, onLanguage, message, notice, sampleFirst, onStartLive, onStartSample }: Props) {
   return (
     <main className="mx-auto w-full max-w-[880px] flex-1 px-5 py-12 sm:py-16">
       <h2 className="font-display text-[40px] leading-[1.05] font-bold tracking-tight sm:text-[56px]">
@@ -31,8 +35,8 @@ export function StartScreen({ languages, onLanguage, message, notice, onStartLiv
       </p>
 
       <div className="mt-8 flex flex-wrap gap-3">
-        <button type="button" onClick={onStartLive} className={PRIMARY}>Start live call</button>
-        <button type="button" onClick={onStartSample} className="min-h-11 rounded-[10px] border border-seller bg-surface px-5 py-2.5 font-semibold text-seller hover:bg-seller-tint">
+        <button type="button" onClick={onStartLive} className={sampleFirst ? OUTLINE : PRIMARY}>Start live call</button>
+        <button type="button" onClick={onStartSample} className={sampleFirst ? `${PRIMARY} order-first` : OUTLINE}>
           Try the sample deal <span className="font-normal">· no key needed</span>
         </button>
       </div>
