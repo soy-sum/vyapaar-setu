@@ -1,6 +1,5 @@
 import { VIEWERS, type Viewer } from "@/lib/demo-login";
 import type { Party } from "@/lib/deal/types";
-import { NEEDS_NATIVE_REVIEW } from "@/lib/i18n/setu-lines";
 import { LANGUAGES, type LanguageCode } from "@/lib/languages";
 import { PEOPLE } from "@/lib/people";
 import { Avatar, PRIMARY } from "./Icons";
@@ -89,7 +88,6 @@ export function StartScreen({ languages, onLanguage, message, notice, sampleFirs
                     <option key={code} value={code}>{name === native ? name : `${native} · ${name}`}</option>
                   ))}
                 </select>
-                {NEEDS_NATIVE_REVIEW.includes(languages[party]) && <span className="mt-1 block">Best effort: wording not yet checked</span>}
               </label>
             </section>
           );
