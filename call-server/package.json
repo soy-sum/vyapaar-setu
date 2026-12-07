@@ -10,14 +10,17 @@
     "call": "tsx scripts/call.ts",
     "sarvam:check": "tsx scripts/sarvam-check.ts",
     "deal": "tsx scripts/deal.ts",
-    "deal:check": "tsx scripts/deal-check.ts"
+    "deal:check": "tsx scripts/deal-check.ts",
+    "quotation:check": "tsx scripts/quotation-check.ts"
   },
   "type": "module",
   "dependencies": {
+    "pdfkit": "^0.17.2",
     "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
+    "@types/pdfkit": "^0.17.7",
     "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
     "typescript": "5.9",

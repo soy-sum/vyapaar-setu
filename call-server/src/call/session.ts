@@ -12,7 +12,7 @@ import { isOpen, initialState, other, step, type Action, type CoordinatorEvent, 
 import { optionsText, PHRASES_FOR, phraseText, type PhraseKey } from "./phrases.js";
 import { rms } from "../audio.js";
 import type { Listener, Speech, Voice } from "./speech.js";
-import { DealDesk, type Interpreter } from "./deal-desk.js";
+import { DealDesk, type Interpreter, type RecordEntry } from "./deal-desk.js";
 import type { Floors } from "@/lib/deal/types";
 
 export interface Person {
@@ -32,6 +32,13 @@ export interface SessionDeps {
   interpretTimeoutMs?: number;
   /** If Exotel never confirms a mark, we carry on this long after the audio should have ended. */
   markGraceMs?: number;
+  /** Told about each new record line and phase change, to save them (Supabase). Never throw. */
+  hooks?: SessionHooks;
+}
+
+export interface SessionHooks {
+  record?(entry: RecordEntry): void;
+  phase?(phase: CoordinatorState["phase"], dealPhase: string): void;
 }
 
 const CHIME = tone(160, 660, 0.15);
@@ -148,8 +155,21 @@ export class CallSession {
     const before = this.state.phase;
     const { state, actions } = step(this.state, event);
     this.state = state;
-    if (state.phase !== before) this.deps.log.info("phase", { session: this.id, from: before, to: state.phase });
+    // Saved before acting, so the record is complete when "ended" is announced.
+    this.flushRecord();
+    if (state.phase !== before) {
+      this.deps.log.info("phase", { session: this.id, from: before, to: state.phase });
+      this.deps.hooks?.phase?.(state.phase, this.desk.deal.phase);
+    }
     for (const action of actions) this.run(action);
+  }
+
+  private saved = 0;
+  private flushRecord(): void {
+    while (this.saved < this.desk.record.length) {
+      const entry = this.desk.record[this.saved++];
+      this.deps.hooks?.record?.(entry);
+    }
   }
 
   private run(action: Action): void {

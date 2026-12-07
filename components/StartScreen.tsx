@@ -2,6 +2,7 @@ import { VIEWERS, type Viewer } from "@/lib/demo-login";
 import type { Party } from "@/lib/deal/types";
 import { LANGUAGES, type LanguageCode } from "@/lib/languages";
 import { PEOPLE } from "@/lib/people";
+import Link from "next/link";
 import { Avatar, PRIMARY } from "./Icons";
 
 interface Props {
@@ -42,6 +43,10 @@ export function StartScreen({ languages, onLanguage, message, notice, sampleFirs
           Try the sample deal <span className="font-normal">· no key needed</span>
         </button>
       </div>
+      <p className="mt-3 text-sm">
+        <Link href="/setu" className="font-semibold text-seller underline">Real phone calls →</Link>
+        <span className="text-muted"> Setu rings both phones and relays the deal (needs the call server).</span>
+      </p>
       <div role="status" className="mt-4 max-w-[60ch] text-sm text-muted">
         {message && <p>{message}</p>}
         {notice && <p className="mt-2 rounded-[10px] border border-line bg-neutral px-4 py-2 font-medium text-ink">{notice}</p>}

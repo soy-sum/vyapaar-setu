@@ -4,7 +4,7 @@ Places real phone calls through Exotel and runs the audio through Sarvam. Spec:
 `SPEC-phone-calls.md` (kept outside the repo). One Node 20 process, **exactly one instance**:
 both legs of a deal call must reach the same process.
 
-Milestones done: M1 (one leg: echo and Sarvam tests), M2 (two legs and the relay), M3 (the trust layer) and M4 (the buyer's opening and failures).
+Milestones done: M1 (one leg: echo and Sarvam tests), M2 (two legs and the relay), M3 (the trust layer), M4 (the buyer's opening and failures) and M5 (app, database, WhatsApp).
 
 ## Run it on your laptop
 
@@ -128,6 +128,41 @@ Failures (SPEC 8):
 The buyer's confirmed language and consent are in `GET /calls/:id` (`buyer.language`,
 `buyer.savedLanguage`, `buyer.consent`); M5 saves them to his profile.
 
+### M5: the app, the database and WhatsApp
+
+**Supabase.** `supabase/migrations/20261207000000_phone_calls.sql` creates `sellers`, `buyers`,
+`products`, `deal_calls` and `turns` (money in integer paise), turns on RLS with no policies
+(the public key can read nothing: products hold floor prices, turns hold seller-only notes),
+adds `turns` to Realtime, and creates a private `quotations` storage bucket.
+`supabase/seed.sql` adds the demo seller (Soumya) and her three electrodes. Only servers touch
+the database, with the service-role key: the web app's `/api/setu/*` routes and this server.
+
+**The app** (`/setu` in the web app): Buyers (and your own profile: phone and language),
+Catalogue (lowest price, list price, unit, box weight, for the products the deal engine knows),
+a buyer's page with **Start deal call** and the live transcript, and Deal history. The live
+transcript polls `/api/setu/calls/:id` every second rather than using Realtime in the browser,
+which would need a public read policy. Seller-only notes are shown, marked private: it is the
+seller's app. Set `SETU_PASSCODE` on any public deploy.
+
+**A call from the app:** the web app sends `POST /calls/start { buyerId }` here. This server
+loads the seller, buyer and catalogue (her floors become the engine's floors), creates the
+`deal_calls` row, saves every record line to `turns` as it happens, keeps `status` current,
+and at the end saves the reason, final terms and the buyer's confirmed language.
+
+**Quotation:** when both confirm, `src/quotation` renders the quotation PDF in each person's
+language (pdfkit with the app's Noto/Inter fonts; `npm run quotation:check -- <folder>` writes
+samples), stores both in the `quotations` bucket, and sends each person their own on WhatsApp
+(upload, then a document message). WhatsApp only allows that within 24 hours of the person
+writing to your number; otherwise set `WHATSAPP_TEMPLATE` to an approved template with a
+document header. The result per person is saved on the call and shown in the app.
+
+Setup:
+1. Create a Supabase project; run the migration and `seed.sql` (SQL editor, or `supabase db push`).
+2. Web app `.env`: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CALL_SERVER_URL`
+   (e.g. http://localhost:8080), `WEBHOOK_SECRET` (same as here), `SETU_PASSCODE`.
+3. This server's `.env`: the same `SUPABASE_*`, plus `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`.
+4. Open http://localhost:3000/setu, add your phone in the profile, add a buyer, press Start deal call.
+
 ## Security
 
 - Keys live only in `call-server/.env` (ignored by git) or the host's environment settings.
@@ -142,5 +177,6 @@ The buyer's confirmed language and consent are in `GET /calls/:id` (`buyer.langu
 - `src/endpoint.ts` loudness-based end-of-speech detector; `src/timing.ts` per-turn timings
 - `src/sarvam/` realtime speech-to-text (saaras:v4, 8 kHz) and streaming Bulbul (bulbul:v3, 8 kHz linear16)
 - `src/call/` coordinator (state machine), session (runs it), deal-desk (engine + record), phrases, speech services
+- `src/calls.ts` starting a call from Supabase and saving it; `src/quotation/` PDF, WhatsApp, delivery
 - `src/modes/` M1 echo and Sarvam tests; `src/server.ts` routes
 - Shared code from the web app is imported with `@/` (for example `@/lib/languages`), as in the app

@@ -1,0 +1,226 @@
+// Server-only access to the phone-call data in Supabase (supabase/migrations). Used by the
+// web app's API routes and by the call server. It talks to Supabase's REST API with the
+// service-role key, which never leaves the server; RLS blocks the public key entirely.
+
+import { CATALOGUE } from "@/lib/catalogue";
+import type { Floors } from "@/lib/deal/types";
+import { isLanguageCode, type LanguageCode } from "@/lib/languages";
+
+/** The one seller of the demo (seed.sql). Kept as a column everywhere so login can come later. */
+export const DEMO_SELLER_ID = "00000000-0000-4000-8000-000000000001";
+
+export interface Seller { id: string; name: string; phone: string | null; language: LanguageCode; created_at: string }
+export interface Buyer { id: string; seller_id: string; name: string; phone: string; language: LanguageCode; language_confirmed: boolean; created_at: string }
+export interface Product {
+  id: string;
+  seller_id: string;
+  name: string;
+  size_grade: string;
+  unit: "box" | "kg";
+  box_weight_kg: number | null;
+  floor_price_paise: number;
+  list_price_paise: number | null;
+  created_at: string;
+}
+export interface DealCallRow {
+  id: string;
+  seller_id: string;
+  buyer_id: string;
+  session_id: string | null;
+  status: string;
+  end_reason: string | null;
+  final_terms: unknown;
+  quotation: unknown;
+  started_at: string;
+  ended_at: string | null;
+}
+export interface TurnRow {
+  id: number;
+  call_id: string;
+  seq: number;
+  speaker: "seller" | "buyer" | "agent1" | "agent2";
+  visibility: "shared" | "seller_only";
+  lang: string | null;
+  original_text: string | null;
+  translated_text: string | null;
+  terms: unknown;
+  created_at: string;
+}
+
+export interface DbConfig { url: string; key: string }
+
+export class DbError extends Error {
+  constructor(readonly code: "DB_NOT_SET" | "DB_REJECTED" | "DB_FAILED" | "NOT_FOUND", readonly status?: number) {
+    super(code);
+  }
+}
+
+const value = (env: Record<string, string | undefined>, name: string) => {
+  const v = env[name]?.trim();
+  return v && !v.startsWith("your_") ? v : undefined;
+};
+
+/** null when Supabase is not configured: callers show "not set" instead of failing. */
+export function dbConfig(env: Record<string, string | undefined> = process.env): DbConfig | null {
+  const url = value(env, "SUPABASE_URL");
+  const key = value(env, "SUPABASE_SERVICE_ROLE_KEY");
+  return url && key ? { url: url.replace(/\/+$/, ""), key } : null;
+}
+
+export const DB_KEYS = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"] as const;
+
+type Fetch = typeof fetch;
+
+export class Db {
+  constructor(private readonly config: DbConfig, private readonly fetchImpl: Fetch = fetch) {}
+
+  private async request<T>(path: string, init: { method?: string; body?: unknown; prefer?: string } = {}): Promise<T> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.config.url}/rest/v1/${path}`, {
+        method: init.method ?? "GET",
+        headers: {
+          apikey: this.config.key,
+          Authorization: `Bearer ${this.config.key}`,
+          "Content-Type": "application/json",
+          ...(init.prefer ? { Prefer: init.prefer } : {}),
+        },
+        body: init.body === undefined ? undefined : JSON.stringify(init.body),
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch {
+      throw new DbError("DB_FAILED");
+    }
+    if (response.status === 401 || response.status === 403) throw new DbError("DB_REJECTED", response.status);
+    if (!response.ok) throw new DbError("DB_FAILED", response.status);
+    const text = await response.text();
+    return (text ? JSON.parse(text) : null) as T;
+  }
+
+  private async one<T>(path: string): Promise<T> {
+    const rows = await this.request<T[]>(path);
+    if (!rows?.[0]) throw new DbError("NOT_FOUND", 404);
+    return rows[0];
+  }
+
+  private insert<T>(table: string, row: object): Promise<T> {
+    return this.request<T[]>(table, { method: "POST", body: row, prefer: "return=representation" }).then((rows) => rows[0]);
+  }
+
+  private update<T>(table: string, id: string, patch: object): Promise<T> {
+    return this.request<T[]>(`${table}?id=eq.${encodeURIComponent(id)}`, { method: "PATCH", body: patch, prefer: "return=representation" }).then((rows) => {
+      if (!rows?.[0]) throw new DbError("NOT_FOUND", 404);
+      return rows[0];
+    });
+  }
+
+  // ---- Seller, buyers, products ----
+
+  seller(id = DEMO_SELLER_ID) {
+    return this.one<Seller>(`sellers?id=eq.${encodeURIComponent(id)}&select=*`);
+  }
+  updateSeller(patch: Partial<Pick<Seller, "name" | "phone" | "language">>, id = DEMO_SELLER_ID) {
+    return this.update<Seller>("sellers", id, patch);
+  }
+  buyers(sellerId = DEMO_SELLER_ID) {
+    return this.request<Buyer[]>(`buyers?seller_id=eq.${encodeURIComponent(sellerId)}&select=*&order=created_at.desc`);
+  }
+  buyer(id: string) {
+    return this.one<Buyer>(`buyers?id=eq.${encodeURIComponent(id)}&select=*`);
+  }
+  addBuyer(row: Pick<Buyer, "name" | "phone" | "language">, sellerId = DEMO_SELLER_ID) {
+    return this.insert<Buyer>("buyers", { ...row, seller_id: sellerId });
+  }
+  updateBuyer(id: string, patch: Partial<Pick<Buyer, "name" | "phone" | "language" | "language_confirmed">>) {
+    return this.update<Buyer>("buyers", id, patch);
+  }
+  products(sellerId = DEMO_SELLER_ID) {
+    return this.request<Product[]>(`products?seller_id=eq.${encodeURIComponent(sellerId)}&select=*&order=name.asc,size_grade.asc`);
+  }
+  addProduct(row: Omit<Product, "id" | "seller_id" | "created_at">, sellerId = DEMO_SELLER_ID) {
+    return this.insert<Product>("products", { ...row, seller_id: sellerId });
+  }
+  updateProduct(id: string, patch: Partial<Omit<Product, "id" | "seller_id" | "created_at">>) {
+    return this.update<Product>("products", id, patch);
+  }
+  deleteProduct(id: string) {
+    return this.request<null>(`products?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  // ---- Calls and turns ----
+
+  createCall(row: Pick<DealCallRow, "seller_id" | "buyer_id" | "session_id" | "status">) {
+    return this.insert<DealCallRow>("deal_calls", row);
+  }
+  updateCall(id: string, patch: Partial<Omit<DealCallRow, "id">>) {
+    return this.update<DealCallRow>("deal_calls", id, patch);
+  }
+  calls(sellerId = DEMO_SELLER_ID, buyerId?: string) {
+    const buyer = buyerId ? `&buyer_id=eq.${encodeURIComponent(buyerId)}` : "";
+    return this.request<DealCallRow[]>(`deal_calls?seller_id=eq.${encodeURIComponent(sellerId)}${buyer}&select=*&order=started_at.desc&limit=50`);
+  }
+  call(id: string) {
+    return this.one<DealCallRow>(`deal_calls?id=eq.${encodeURIComponent(id)}&select=*`);
+  }
+  addTurn(row: Omit<TurnRow, "id" | "created_at">) {
+    return this.request<null>("turns", { method: "POST", body: row, prefer: "return=minimal" });
+  }
+  turns(callId: string, afterSeq = 0) {
+    return this.request<TurnRow[]>(`turns?call_id=eq.${encodeURIComponent(callId)}&seq=gt.${afterSeq}&select=*&order=seq.asc`);
+  }
+
+  // ---- Storage (private bucket "quotations") ----
+
+  async upload(path: string, bytes: Uint8Array, contentType: string): Promise<void> {
+    const response = await this.fetchImpl(`${this.config.url}/storage/v1/object/quotations/${path}`, {
+      method: "POST",
+      headers: { apikey: this.config.key, Authorization: `Bearer ${this.config.key}`, "Content-Type": contentType, "x-upsert": "true" },
+      body: new Blob([new Uint8Array(bytes)], { type: contentType }),
+      signal: AbortSignal.timeout(15_000),
+    }).catch(() => null);
+    if (!response?.ok) throw new DbError("DB_FAILED", response?.status);
+  }
+
+  /** A link that works for a while without any key. */
+  async signedUrl(path: string, seconds = 3600): Promise<string> {
+    const response = await this.fetchImpl(`${this.config.url}/storage/v1/object/sign/quotations/${path}`, {
+      method: "POST",
+      headers: { apikey: this.config.key, Authorization: `Bearer ${this.config.key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ expiresIn: seconds }),
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => null);
+    if (!response?.ok) throw new DbError("DB_FAILED", response?.status);
+    const { signedURL } = (await response.json()) as { signedURL: string };
+    return `${this.config.url}/storage/v1${signedURL}`;
+  }
+}
+
+// ---- Shared checks and conversions ----
+
+export const PHONE = /^\+?\d{10,13}$/;
+export const cleanPhone = (phone: string) => phone.replace(/[\s()-]/g, "");
+
+export function readLanguage(value: unknown): LanguageCode | null {
+  return isLanguageCode(value) ? value : null;
+}
+
+/** The products the deal engine understands: product and size must match its catalogue. */
+export const ENGINE_PRODUCTS = CATALOGUE.map((item) => ({ id: item.id, name: item.grade, size: String(item.sizeMm), boxKg: item.boxKg }));
+
+export function engineItemFor(product: Pick<Product, "name" | "size_grade">) {
+  return CATALOGUE.find((item) => item.grade === product.name.trim().toUpperCase() && String(item.sizeMm) === String(Number(product.size_grade))) ?? null;
+}
+
+/** The seller's floors from her catalogue, in the shape the deal engine takes. Seller only. */
+export function floorsFrom(products: Product[]): Floors {
+  const floors: Floors = {};
+  for (const product of products) {
+    const item = engineItemFor(product);
+    if (!item) continue;
+    const key = product.unit === "kg" ? "per_kg" : "per_box";
+    floors[item.id] = { ...floors[item.id], [key]: product.floor_price_paise / 100 };
+  }
+  return floors;
+}
+
+export const toPaise = (rupees: number) => Math.round(rupees * 100);

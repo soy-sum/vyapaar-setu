@@ -3,7 +3,9 @@
 //   GET  /exotel/voicebot-url    Exotel asks where to stream a call's audio  (token required)
 //   POST /exotel/status          Exotel call status callback                 (token required)
 //   POST /test/call              M1 test: ring a phone in "echo" or "sarvam" mode (token required)
-//   POST /calls/start            M2: ring the seller, then the buyer, and relay (token required)
+//   POST /calls/start            ring the seller, then the buyer, and relay (token required):
+//                                { buyerId } loads both and the catalogue from Supabase (M5), or
+//                                { seller, buyer } with name, phone, language (no database)
 //   GET  /calls/:id              a deal call's phase and shared record (token required)
 //   WS   /media                  the call's audio, both ways                 (token required)
 
@@ -15,6 +17,11 @@ import { CallSession, type Person } from "./call/session.js";
 import { SarvamSpeech, type Speech } from "./call/speech.js";
 import { LlmProvider } from "@/lib/providers/llm";
 import type { Interpreter } from "./call/deal-desk.js";
+import { CallRecorder, loadParties, StartError } from "./calls.js";
+import { Db, dbConfig, DbError, DEMO_SELLER_ID } from "@/lib/finale/db";
+import type { Floors } from "@/lib/deal/types";
+import { deliverQuotation } from "./quotation/send.js";
+import { WhatsApp, whatsAppConfig } from "./quotation/whatsapp.js";
 import { EXOTEL_KEYS, KeyNotSetError, maskPhone, missing, requireSettings, SARVAM_KEYS, setting } from "./config.js";
 import { ExotelAdapter, ExotelError } from "./exotel/adapter.js";
 import type { Log } from "./log.js";
@@ -82,6 +89,9 @@ export interface ServerOptions {
   /** Stand-ins for tests; by default they are built from the environment when a call starts. */
   speech?: Speech;
   interpreter?: Interpreter;
+  /** null = no database even if configured (tests). */
+  db?: Db | null;
+  whatsapp?: WhatsApp | null;
 }
 
 const PHONE = /^\+?\d{10,13}$/;
@@ -178,22 +188,46 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         return json(res, 200, { sessionId, callId, mode: kind });
       }
       if (req.method === "POST" && url.pathname === "/calls/start") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { seller?: unknown; buyer?: unknown };
-        const seller = readPerson(body.seller, "hi-IN");
-        const buyer = readPerson(body.buyer, "bn-IN");
-        if (!seller || !buyer) return json(res, 400, { error: "BAD_PARTIES", hint: "seller and buyer each need name, phone and a language code such as hi-IN" });
+        const body = JSON.parse((await readBody(req)) || "{}") as { seller?: unknown; buyer?: unknown; buyerId?: unknown };
+        const db = options.db === undefined ? (dbConfig(env) ? new Db(dbConfig(env)!) : null) : options.db;
+        let seller: Person | null;
+        let buyer: Person | null;
+        let floors: Floors | undefined;
+        let buyerId: string | null = null;
+        if (typeof body.buyerId === "string") {
+          if (!db) return json(res, 503, { error: "KEY_NOT_SET", missing: ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"] });
+          const parties = await loadParties(db, body.buyerId);
+          ({ seller, buyer, floors, buyerId } = parties);
+        } else {
+          seller = readPerson(body.seller, "hi-IN");
+          buyer = readPerson(body.buyer, "bn-IN");
+        }
+        if (!seller || !buyer) return json(res, 400, { error: "BAD_PARTIES", hint: "send { buyerId }, or seller and buyer each with name, phone and a language code such as hi-IN" });
         requireSettings(EXOTEL_KEYS, env);
         const keys = requireSettings([...(options.speech ? [] : SARVAM_KEYS), ...(options.interpreter ? [] : ["GEMINI_API_KEY"])], env);
         speech ??= new SarvamSpeech(keys.SARVAM_API_KEY, log);
         // The prototype's interpreter: translation plus deal terms, checked against the transcript.
         const interpreter = options.interpreter ?? new LlmProvider({ provider: "gemini", apiKey: keys.GEMINI_API_KEY, model: setting("GEMINI_MODEL", env) ?? "gemini-3.5-flash-lite" });
+        const whatsapp = options.whatsapp === undefined ? (whatsAppConfig(env) ? new WhatsApp(whatsAppConfig(env)!, log) : null) : options.whatsapp;
         const id = randomUUID().slice(0, 8);
-        const session = new CallSession(id, seller, buyer, { phone, speech, interpreter, log });
+        // With a database, the call gets a row first, and every line is saved as it happens.
+        const recorder = db && buyerId
+          ? new CallRecorder(db, await db.createCall({ seller_id: DEMO_SELLER_ID, buyer_id: buyerId, session_id: id, status: "dialing_seller" }), log)
+          : null;
+        const session = new CallSession(id, seller, buyer, { phone, speech, interpreter, log, floors, hooks: recorder?.hooks() });
         sessions.set(id, session);
-        // Kept for an hour after it ends so its record can still be read.
-        session.whenEnded(() => setTimeout(() => sessions.delete(id), 3_600_000).unref());
+        session.whenEnded((reason) => {
+          // Kept for an hour after it ends so its record can still be read.
+          setTimeout(() => sessions.delete(id), 3_600_000).unref();
+          if (recorder) void recorder.finish(session, reason, whatsapp, buyerId!);
+          else if (reason === "confirmed" && whatsapp) {
+            void deliverQuotation({ deal: session.desk.deal, callId: randomUUID(), people: { seller: session.seller, buyer: session.buyer }, db: null, whatsapp, log }).catch((error) =>
+              log.warn("quotation failed", { error: String((error as Error).message ?? error) }),
+            );
+          }
+        });
         session.start();
-        return json(res, 200, { id, phase: session.state.phase });
+        return json(res, 200, { id, callId: recorder?.row.id ?? null, phase: session.state.phase });
       }
       const callMatch = /^\/calls\/([\w-]+)$/.exec(url.pathname);
       if (req.method === "GET" && callMatch) {
@@ -204,6 +238,8 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
     } catch (error) {
       if (error instanceof KeyNotSetError) return json(res, 503, { error: "KEY_NOT_SET", missing: error.names });
       if (error instanceof ExotelError) return json(res, 502, { error: error.code, status: error.status });
+      if (error instanceof StartError) return json(res, error.code === "BUYER_NOT_FOUND" ? 404 : 400, { error: error.code });
+      if (error instanceof DbError) return json(res, error.code === "NOT_FOUND" ? 404 : 502, { error: error.code });
       log.warn("request failed", { path: url.pathname, error: String((error as Error).message ?? error) });
       return json(res, 500, { error: "SERVER_ERROR" });
     }
