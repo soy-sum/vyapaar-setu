@@ -25,15 +25,20 @@ describe("Supabase access", () => {
       void init;
       return new Response(JSON.stringify([{ id: "b1", name: "Abhinav" }]), { status: String(url).includes("buyers") ? 200 : 401 });
     });
-    const db = new Db({ url: "https://x.supabase.co", key: "service-key" }, fetchImpl as typeof fetch);
+    const db = new Db({ url: "https://x.supabase.co", key: "eyJ.service.jwt" }, fetchImpl as typeof fetch);
     expect(await db.buyer("b1")).toMatchObject({ name: "Abhinav" });
     const [url, init] = fetchImpl.mock.calls[0];
     expect(url).toBe("https://x.supabase.co/rest/v1/buyers?id=eq.b1&select=*");
-    expect((init!.headers as Record<string, string>).Authorization).toBe("Bearer service-key");
+    expect(init!.headers).toMatchObject({ apikey: "eyJ.service.jwt", Authorization: "Bearer eyJ.service.jwt" });
     const error = await db.seller().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(DbError);
     expect((error as DbError).code).toBe("DB_REJECTED");
-    expect(String(error)).not.toContain("service-key");
+    expect(String(error)).not.toContain("eyJ.service.jwt");
+    // A newer secret key goes only in apikey.
+    await new Db({ url: "https://x.supabase.co", key: "sb_secret_abc" }, fetchImpl as typeof fetch).buyer("b1");
+    const headers = fetchImpl.mock.calls.at(-1)![1]!.headers as Record<string, string>;
+    expect(headers.apikey).toBe("sb_secret_abc");
+    expect(headers.Authorization).toBeUndefined();
   });
 
   it("turns the catalogue into the engine's floors, per box or per kg, skipping unknown products", () => {

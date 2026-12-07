@@ -74,14 +74,21 @@ type Fetch = typeof fetch;
 export class Db {
   constructor(private readonly config: DbConfig, private readonly fetchImpl: Fetch = fetch) {}
 
+  /**
+   * The legacy service_role key is a JWT and also goes in Authorization. The newer secret
+   * keys (sb_secret_…) go only in the apikey header: Supabase refuses them as a Bearer token.
+   */
+  private auth(): Record<string, string> {
+    return this.config.key.startsWith("eyJ") ? { apikey: this.config.key, Authorization: `Bearer ${this.config.key}` } : { apikey: this.config.key };
+  }
+
   private async request<T>(path: string, init: { method?: string; body?: unknown; prefer?: string } = {}): Promise<T> {
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.config.url}/rest/v1/${path}`, {
         method: init.method ?? "GET",
         headers: {
-          apikey: this.config.key,
-          Authorization: `Bearer ${this.config.key}`,
+          ...this.auth(),
           "Content-Type": "application/json",
           ...(init.prefer ? { Prefer: init.prefer } : {}),
         },
@@ -174,7 +181,7 @@ export class Db {
   async upload(path: string, bytes: Uint8Array, contentType: string): Promise<void> {
     const response = await this.fetchImpl(`${this.config.url}/storage/v1/object/quotations/${path}`, {
       method: "POST",
-      headers: { apikey: this.config.key, Authorization: `Bearer ${this.config.key}`, "Content-Type": contentType, "x-upsert": "true" },
+      headers: { ...this.auth(), "Content-Type": contentType, "x-upsert": "true" },
       body: new Blob([new Uint8Array(bytes)], { type: contentType }),
       signal: AbortSignal.timeout(15_000),
     }).catch(() => null);
@@ -185,7 +192,7 @@ export class Db {
   async signedUrl(path: string, seconds = 3600): Promise<string> {
     const response = await this.fetchImpl(`${this.config.url}/storage/v1/object/sign/quotations/${path}`, {
       method: "POST",
-      headers: { apikey: this.config.key, Authorization: `Bearer ${this.config.key}`, "Content-Type": "application/json" },
+      headers: { ...this.auth(), "Content-Type": "application/json" },
       body: JSON.stringify({ expiresIn: seconds }),
       signal: AbortSignal.timeout(8000),
     }).catch(() => null);
