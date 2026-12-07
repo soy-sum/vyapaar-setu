@@ -4,7 +4,7 @@ Places real phone calls through Exotel and runs the audio through Sarvam. Spec:
 `SPEC-phone-calls.md` (kept outside the repo). One Node 20 process, **exactly one instance**:
 both legs of a deal call must reach the same process.
 
-Milestones done: M1 (one leg: echo and Sarvam tests), M2 (two legs and the relay) and M3 (the trust layer).
+Milestones done: M1 (one leg: echo and Sarvam tests), M2 (two legs and the relay), M3 (the trust layer) and M4 (the buyer's opening and failures).
 
 ## Run it on your laptop
 
@@ -46,6 +46,7 @@ and restart `npm run dev`. A quick tunnel gets a new address every time it start
 npm run call -- echo +91XXXXXXXXXX     # speak, pause, hear yourself
 npm run call -- sarvam +91XXXXXXXXXX   # speak Hindi; transcript and timings appear in the logs
 npm run sarvam:check                   # no phone: Bulbul at 8 kHz → realtime speech-to-text
+npm run sarvam:check -- bn-IN bn-IN    # the same in Bengali (CHECK_TEXT="…" for your own sentence)
 ```
 
 Log lines to look for: `sarvam: transcript`, `turn timing` (ms from when you stopped
@@ -95,6 +96,37 @@ against the transcript) → `processTurn` → what each side hears, from the pro
 
 Measured with `npm run deal:check`: each turn's interpretation takes 0.8–1.7 s; a yes or
 no to the read-back takes no LLM call.
+
+### M4: the buyer's opening and failures
+
+When the buyer answers, the seller hears "Abhinav has answered, we're asking for his consent".
+The buyer hears, in his saved language: who Setu is (an AI interpreter), who wants to talk, and
+"shall we speak in Bengali?" with keys: 1 = his saved language, then Hindi, English (or Bengali).
+He can say yes, say a language's name ("হিন্দিতে বলুন", "English please"), or press a key. Then:
+"this call is assisted by AI that translates, and the deal terms will be noted. Do you agree?"
+
+- **Yes:** both are told the other is on the line, and the relay starts in his chosen language.
+- **No:** a polite goodbye to him, the seller is told he declined, and the call ends
+  (`buyer_declined`). Nothing is relayed without consent: three unclear answers count as no.
+- The opening is understood from word lists and keys only (`src/call/answers.ts`), no LLM.
+- The buyer is heard in his saved language from the start, and in his new one as soon as he
+  picks it. Not Sarvam's "auto": on 7 Dec it wrote Bengali in Latin letters.
+
+Failures (SPEC 8):
+
+| Situation | What happens |
+|---|---|
+| Seller doesn't answer | Call ends (`seller_no_answer`) |
+| Buyer doesn't answer / busy | Seller is told, then hung up |
+| Buyer refuses consent | Goodbye to buyer, seller is told |
+| Unclear speech (≥ 0.6 s of voice, empty transcript) | "Please say that again"; on a yes/no question the second miss adds "press 1 for yes, 2 for no". Line noise alone is ignored |
+| Figure not confidently understood | Read back to its speaker for yes/no first (M3) |
+| Interpreter or speech service slow (> 5 s) or failing | Tried once more, then "please say that again"; text-to-speech falls back from streaming to a single request |
+| One leg drops | The other is told; the record so far is kept; the call ends |
+| Server restarts | Both audio sockets close and Exotel ends the calls (history in Supabase comes with M5) |
+
+The buyer's confirmed language and consent are in `GET /calls/:id` (`buyer.language`,
+`buyer.savedLanguage`, `buyer.consent`); M5 saves them to his profile.
 
 ## Security
 

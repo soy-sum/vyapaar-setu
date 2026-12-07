@@ -1,6 +1,7 @@
 // Checks Sarvam at telephone quality without a phone: Bulbul speaks a Hindi sentence at
 // 8 kHz (streaming), then realtime speech-to-text transcribes it. Prints timings, never the key.
-//   SARVAM_API_KEY=... npm run sarvam:check   (or put it in call-server/.env)
+//   npm run sarvam:check                      Hindi, transcribed as Hindi
+//   npm run sarvam:check -- bn-IN auto        Bengali, transcribed with language "auto" (the buyer's opening)
 import { loadEnvFile, setting } from "../src/config.js";
 import { consoleLog } from "../src/log.js";
 import { SarvamStt } from "../src/sarvam/stt.js";
@@ -12,8 +13,14 @@ if (!key) {
   console.error("SARVAM_API_KEY is not set");
   process.exit(1);
 }
-const sentence = "पचास बॉक्स, चौदह सौ अस्सी रुपये प्रति बॉक्स।";
-const tts = new SarvamTtsStream(key, "hi", consoleLog);
+const [speakIn = "hi-IN", hearIn = speakIn] = process.argv.slice(2);
+const SENTENCES: Record<string, string> = {
+  "hi-IN": "पचास बॉक्स, चौदह सौ अस्सी रुपये प्रति बॉक्स।",
+  "bn-IN": process.env.CHECK_TEXT ?? "হ্যাঁ, বাংলায় কথা বলুন।",
+  "en-IN": "Yes, English please.",
+};
+const sentence = SENTENCES[speakIn] ?? SENTENCES["hi-IN"];
+const tts = new SarvamTtsStream(key, speakIn, consoleLog);
 const t0 = Date.now();
 let first = 0;
 const parts: Buffer[] = [];
@@ -30,7 +37,7 @@ tts.close();
 const text = await new Promise<string>((resolve, reject) => {
   const timeout = setTimeout(() => reject(new Error("no transcript in 15 s")), 15_000);
   let sentAt = 0;
-  const stt = new SarvamStt(key, "hi", {
+  const stt = new SarvamStt(key, hearIn, {
     onSpeechEnd: () => console.log(JSON.stringify({ sttSpeechEndAfterAudioMs: Date.now() - sentAt })),
     onFinal: (t) => {
       console.log(JSON.stringify({ sttFinalAfterAudioMs: Date.now() - sentAt }));

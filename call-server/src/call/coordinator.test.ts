@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialState, step, type Action, type CoordinatorEvent, type CoordinatorState } from "./coordinator.js";
+import { isOpen, initialState, step, type Action, type CoordinatorEvent, type CoordinatorState } from "./coordinator.js";
 import { PHRASE_KEYS, phraseText } from "./phrases.js";
 
 /** Runs events in order and returns the final state and every action. */
@@ -21,23 +21,47 @@ function playAll(state: CoordinatorState) {
 
 const kinds = (actions: Action[]) => actions.map((a) => ("leg" in a ? `${a.type}:${a.leg}${"phrase" in a ? `:${a.phrase}` : ""}` : a.type));
 
+/** Runs events, letting all audio finish after each. */
+function runPlayed(events: CoordinatorEvent[], from: CoordinatorState = initialState("bn-IN")) {
+  let state = from;
+  const actions: Action[] = [];
+  for (const event of events) {
+    const a = run([event], state);
+    const b = playAll(a.state);
+    state = b.state;
+    actions.push(...a.actions, ...b.actions);
+  }
+  return { state, actions };
+}
+
+/** Both phones answered; the buyer is in the opening, the language question has played. */
+function opening() {
+  return runPlayed([{ type: "start" }, { type: "leg", leg: "seller", event: "connected" }, { type: "leg", leg: "buyer", event: "connected" }]);
+}
+
 function connected() {
-  const a = run([{ type: "start" }, { type: "leg", leg: "seller", event: "connected" }, { type: "leg", leg: "buyer", event: "connected" }]);
-  const b = playAll(a.state);
+  const a = opening();
+  // Keypad 1: keep Bengali. Keypad 1: consent.
+  const b = runPlayed([{ type: "transcript", leg: "buyer", text: "", digit: "1" }, { type: "transcript", leg: "buyer", text: "", digit: "1" }], a.state);
   return { state: b.state, actions: [...a.actions, ...b.actions] };
 }
 
+const buyerSays = (text: string): CoordinatorEvent => ({ type: "transcript", leg: "buyer", text });
+
 describe("coordinator", () => {
-  it("rings the seller, greets her while ringing the buyer, then greets both and listens", () => {
+  it("rings the seller, then the buyer; the buyer hears the disclosure, language check and consent, then both are connected", () => {
     const { state, actions } = connected();
     expect(kinds(actions)).toEqual([
       "dial:seller",
       "say:seller:callingBuyer",
       "dial:buyer",
+      "say:seller:buyerAnswered",
+      "say:buyer:languageCheck",
+      "say:buyer:consent",
       "say:buyer:buyerHello",
       "say:seller:buyerJoined",
     ]);
-    expect(state.phase).toBe("listening");
+    expect(state).toMatchObject({ phase: "listening", consent: true, buyerLanguage: "bn-IN" });
   });
 
   it("relays one speaker at a time: chime and filler to the speaker, translation to the listener", () => {
@@ -177,6 +201,82 @@ describe("coordinator", () => {
     const copy = structuredClone(state);
     step(state, { type: "transcript", leg: "seller", text: "हाँ" });
     expect(state).toEqual(copy);
+  });
+});
+
+describe("buyer opening", () => {
+  it("accepts the saved language by voice, then consent by voice", () => {
+    const r = runPlayed([buyerSays("হ্যাঁ"), buyerSays("হ্যাঁ, ঠিক আছে")], opening().state);
+    expect(r.state).toMatchObject({ phase: "listening", consent: true, buyerLanguage: "bn-IN" });
+    expect(r.actions.some((a) => a.type === "set_language")).toBe(false);
+  });
+
+  it("understands yes and language names as Sarvam may write them", async () => {
+    const { yesNo, namedLanguage } = await import("./answers.js");
+    expect(yesNo("Hyan.")).toBe("yes");
+    expect(namedLanguage("Hyan, Banglay kotha bolun.")).toBe("bn-IN");
+    expect(namedLanguage("হিন্দিতে বলুন")).toBe("hi-IN");
+    expect(namedLanguage("ইংলিশে বলুন")).toBe("en-IN");
+    expect(namedLanguage("হিন্দি না, বাংলা")).toBeNull();
+  });
+
+  it("switches language when the buyer names one, or presses its key", () => {
+    let r = runPlayed([buyerSays("হিন্দিতে বলুন")], opening().state);
+    expect(r.actions).toContainEqual({ type: "set_language", leg: "buyer", language: "hi-IN" });
+    expect(r.state).toMatchObject({ phase: "buyer_consent", buyerLanguage: "hi-IN" });
+    // Keys for a Bengali buyer: 1 Bengali, 2 Hindi, 3 English.
+    r = runPlayed([{ type: "transcript", leg: "buyer", text: "", digit: "3" }], opening().state);
+    expect(r.state.buyerLanguage).toBe("en-IN");
+  });
+
+  it("a no to the language asks which one; three unclear answers keep the saved language", () => {
+    let r = runPlayed([buyerSays("না")], opening().state);
+    expect(kinds(r.actions)).toEqual(["say:buyer:languageChoices"]);
+    r = runPlayed([buyerSays("ইয়ে মানে"), buyerSays("হুম"), buyerSays("আচ্ছা দেখি")], opening().state);
+    expect(r.state).toMatchObject({ phase: "buyer_consent", buyerLanguage: "bn-IN" });
+  });
+
+  it("a no to consent ends the call politely: goodbye to the buyer, the seller is told", () => {
+    const a = run([buyerSays("হ্যাঁ")], opening().state);
+    let r = runPlayed([], playAll(a.state).state);
+    r = run([buyerSays("না")], r.state);
+    expect(kinds(r.actions)).toEqual(["say:buyer:consentDeclined", "say:seller:buyerDeclined"]);
+    expect(r.state.consent).toBe(false);
+    r = playAll(r.state);
+    expect(r.state).toMatchObject({ phase: "ended", endReason: "buyer_declined" });
+    expect(kinds(r.actions)).toEqual(["hangup:seller", "hangup:buyer", "ended"]);
+  });
+
+  it("unclear consent is asked again, then the keypad is offered, then it ends without consent", () => {
+    let r = runPlayed([buyerSays("হ্যাঁ")], opening().state);
+    r = runPlayed([{ type: "transcript", leg: "buyer", text: "", unclear: true }], r.state);
+    expect(kinds(r.actions)[0]).toBe("say:buyer:consent");
+    r = runPlayed([buyerSays("কী বললেন")], r.state);
+    expect(kinds(r.actions)[0]).toBe("say:buyer:keypadHint");
+    r = runPlayed([buyerSays("মানে")], r.state);
+    expect(r.state.endReason).toBe("buyer_declined");
+  });
+
+  it("only the buyer is heard in the opening, by voice once the question has played, by key at any time", () => {
+    const start = run([{ type: "start" }, { type: "leg", leg: "seller", event: "connected" }, { type: "leg", leg: "buyer", event: "connected" }]);
+    expect(isOpen(start.state, "buyer")).toBe(false); // question still playing
+    expect(run([buyerSays("হ্যাঁ")], start.state).state.phase).toBe("buyer_language");
+    expect(run([{ type: "transcript", leg: "buyer", text: "", digit: "1" }], start.state).state.phase).toBe("buyer_consent");
+    const played = playAll(start.state).state;
+    expect(isOpen(played, "buyer")).toBe(true);
+    expect(isOpen(played, "seller")).toBe(false);
+    expect(run([{ type: "transcript", leg: "seller", text: "हाँ" }], played).state.phase).toBe("buyer_language");
+  });
+
+  it("tells the seller if the buyer hangs up during the opening", () => {
+    const r = run([{ type: "leg", leg: "buyer", event: "ended" }], opening().state);
+    expect(kinds(r.actions)).toEqual(["say:seller:lineDropped"]);
+    expect(playAll(r.state).state.endReason).toBe("buyer_hung_up");
+  });
+
+  it("unclear speech in the relay goes to the desk without chime or filler", () => {
+    const r = run([{ type: "transcript", leg: "seller", text: "", unclear: true }], connected().state);
+    expect(kinds(r.actions)).toEqual(["interpret"]);
   });
 });
 

@@ -108,13 +108,28 @@ function setup(script: Record<string, Partial<Extraction>> = DEAL, interpreter?:
   return { phone, speech, session };
 }
 
+/** Both answer; the buyer keeps Bengali and consents, by keypad. */
 async function connect(env: ReturnType<typeof setup>) {
+  await answerBoth(env);
+  env.session.dtmf("buyer", "1");
+  await tick();
+  env.session.dtmf("buyer", "1");
+  await tick();
+  env.speech.heard.seller = [];
+  env.speech.heard.buyer = [];
+}
+
+async function answerBoth(env: ReturnType<typeof setup>) {
   env.session.start();
   env.session.legEvent("seller", "connected");
   env.session.legEvent("buyer", "connected");
   await tick();
-  env.speech.heard.seller = [];
-  env.speech.heard.buyer = [];
+}
+
+/** The buyer speaks in the opening, heard in his current language. */
+async function buyerAnswers(env: ReturnType<typeof setup>, text: string, language = BUYER.language) {
+  env.speech.listeners[language].onFinal(text);
+  await tick(15);
 }
 
 /** Says a line on a leg and waits until the call is listening again. */
@@ -282,6 +297,103 @@ describe("other endings", () => {
     env.session.start();
     await tick();
     expect(reason).toBe("seller_no_answer");
+  });
+});
+
+describe("M4: opening and failures", () => {
+  it("buyer says no to consent: polite goodbye to him, the seller is told, nothing is relayed", async () => {
+    const env = setup();
+    await answerBoth(env);
+    expect(env.speech.heard.buyer.join(" ")).toMatch(/AI অনুবাদক.*বাংলায় কথা বলব.*বাংলা-র জন্য 1, হিন্দি-র জন্য 2, ইংরেজি-র জন্য 3 টিপুন/);
+    expect(env.speech.heard.seller.at(-1)).toMatch(/सहमति ले रहे हैं/);
+    let reason = "";
+    env.session.whenEnded((r) => (reason = r));
+    await buyerAnswers(env, "হ্যাঁ");
+    expect(env.speech.heard.buyer.at(-1)).toMatch(/আপনি কি রাজি/);
+    await buyerAnswers(env, "না");
+    await tick(20);
+    expect(env.speech.heard.buyer.at(-1)).toMatch(/সময় দেওয়ার জন্য ধন্যবাদ/);
+    expect(env.speech.heard.seller.at(-1)).toMatch(/मना कर दिया/);
+    expect(reason).toBe("buyer_declined");
+    expect(env.phone.hungUp.sort()).toEqual(["buyer", "seller"]);
+    expect(env.session.summary().buyer).toMatchObject({ consent: false });
+    expect(env.session.desk.record).toEqual([]);
+  });
+
+  it("the buyer can choose another language; from then on he hears that language and is heard in it", async () => {
+    const env = setup({ "fifty boxes please": { intent: "request", items: [item({ quantity: 50, quantity_unit: "box" })] } });
+    await answerBoth(env);
+    // Heard by the Bengali recogniser, as it would write it.
+    await buyerAnswers(env, "ইংলিশে বলুন");
+    expect(env.speech.heard.buyer.at(-1)).toMatch(/Do you agree?/);
+    await buyerAnswers(env, "yes", "en-IN");
+    expect(env.speech.heard.buyer.at(-1)).toMatch(/Thank you. Soumya is on the line/);
+    // The recogniser now listens in English.
+    env.speech.listeners["en-IN"].onFinal("fifty boxes please");
+    await tick(15);
+    expect(env.speech.heard.seller.at(-1)).toBe("[hi-IN] fifty boxes please");
+    expect(env.session.summary().buyer).toMatchObject({ language: "en-IN", savedLanguage: "bn-IN", consent: true });
+  });
+
+  it("the buyer doesn't answer: the seller is told and the call ends", async () => {
+    const env = setup();
+    let reason = "";
+    env.session.whenEnded((r) => (reason = r));
+    env.session.start();
+    env.session.legEvent("seller", "connected");
+    await tick();
+    env.session.legEvent("buyer", "no_answer");
+    await tick();
+    expect(env.speech.heard.seller.at(-1)).toMatch(/कॉल नहीं उठाया/);
+    expect(reason).toBe("buyer_no_answer");
+    expect(env.phone.hungUp).toEqual(["seller"]);
+  });
+
+  it("the seller hangs up mid-call: the buyer is told, and the record so far is kept", async () => {
+    const env = setup();
+    await connect(env);
+    await say(env, "buyer", "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    env.session.legEvent("seller", "ended");
+    await tick(15);
+    expect(env.speech.heard.buyer.at(-1)).toMatch(/লাইন কেটে গেছে/);
+    expect(env.session.summary()).toMatchObject({ phase: "ended", endReason: "seller_hung_up" });
+    expect(env.session.summary().turns).toHaveLength(1);
+  });
+
+  it("a garbled number: unclear speech is asked again, the keypad is offered, and 1 confirms", async () => {
+    const script = { "पचास बॉक्स, चौदह सौ अस्सी": { items: [item({ product_code: "E6013", size_mm: 2.5, quantity: 50, quantity_unit: "box", price: 1480, price_unit: "per_box" })], llm_confidence: 0.6 } };
+    const env = setup(script);
+    await connect(env);
+    await say(env, "seller", "पचास बॉक्स, चौदह सौ अस्सी");
+    expect(env.speech.heard.seller.at(-1)).toMatch(/सही है?/);
+
+    // Loud audio, then an empty transcript: someone spoke but nothing was made out.
+    const mumble = () => {
+      env.session.audio("seller", new Int16Array(8000).fill(4000));
+      env.speech.listeners["hi-IN"].onFinal("");
+    };
+    mumble();
+    await tick(15);
+    expect(env.speech.heard.seller.at(-1)).toBe("माफ़ कीजिए, एक बार फिर बोलिए?");
+    mumble();
+    await tick(15);
+    expect(env.speech.heard.seller.slice(-2)).toEqual(["माफ़ कीजिए, एक बार फिर बोलिए?", "हाँ के लिए 1, ना के लिए 2 दबाइए।"]);
+    expect(env.speech.heard.buyer).toEqual([]);
+
+    env.session.dtmf("seller", "1");
+    await tick(15);
+    expect(env.session.desk.deal.lines[0].price.value).toEqual({ amount: 1480, unit: "per_box" });
+    expect(env.speech.heard.buyer.at(-1)).toContain("चौदह सौ अस्सी");
+  });
+
+  it("an empty transcript with no real speech (line noise) is ignored", async () => {
+    const env = setup();
+    await connect(env);
+    env.session.audio("seller", new Int16Array(800).fill(50));
+    env.speech.listeners["hi-IN"].onFinal("");
+    await tick(15);
+    expect(env.speech.heard.seller).toEqual([]);
+    expect(env.session.state.phase).toBe("listening");
   });
 });
 

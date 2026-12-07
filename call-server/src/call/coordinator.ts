@@ -3,17 +3,24 @@
 // state and the actions for the runner to carry out. The runner feeds results back as events.
 //
 // It knows nothing about deals: the session interprets each turn (speech, the deal engine,
-// the read-back) and hands back what each leg should hear. The buyer's opening (disclosure,
-// language, consent) comes in M4.
+// the read-back) and hands back what each leg should hear. The buyer's opening (AI
+// disclosure, language check, consent) is handled here, from fixed words and keys only.
 
+import type { LanguageCode } from "@/lib/languages";
 import type { Leg, LegEvent } from "../telephony.js";
+import { chooseLanguage, digitAnswer, languageChoices, yesNo } from "./answers.js";
 import type { PhraseKey } from "./phrases.js";
+
+/** Tries before the opening gives up on an unclear answer. */
+const OPENING_TRIES = 3;
 
 export type Phase =
   | "idle"
   | "dialing_seller"
   | "dialing_buyer" // the seller hears "calling the buyer" while this rings
-  | "buyer_opening"
+  | "buyer_language" // disclosure and "shall we speak in Bengali?"
+  | "buyer_consent" // "this call is assisted by AI that translates. OK?"
+  | "buyer_opening" // both are told the other is on the line
   | "listening"
   | "interpreting"
   | "speaking"
@@ -25,6 +32,7 @@ export type EndReason =
   | "seller_no_answer"
   | "buyer_no_answer"
   | "buyer_busy"
+  | "buyer_declined"
   | "seller_hung_up"
   | "buyer_hung_up"
   | "seller_dropped"
@@ -53,13 +61,24 @@ export interface CoordinatorState {
   pendingEnd: EndReason | null;
   /** Only this leg may take the next turn (it was just asked something). */
   expect: Leg | null;
+  /** The buyer's language: the saved one, then whatever the buyer chose. */
+  buyerLanguage: LanguageCode;
+  /** Keypad 1, 2, 3 in the language question. */
+  choices: LanguageCode[];
+  /** Unclear answers in the current opening step. */
+  tries: number;
+  /** Which language question was asked last. */
+  languagePrompt: "languageCheck" | "languageChoices";
+  /** null until the buyer answers the consent question. */
+  consent: boolean | null;
   nextId: number;
 }
 
 export type CoordinatorEvent =
   | { type: "start" }
   | { type: "leg"; leg: Leg; event: LegEvent }
-  | { type: "transcript"; leg: Leg; text: string; digit?: string }
+  /** Speech (text), a key press (digit), or speech that could not be made out (unclear). */
+  | { type: "transcript"; leg: Leg; text: string; digit?: string; unclear?: boolean }
   | { type: "interpreted"; turnId: number; outputs: Output[]; expect?: Leg | null; finish?: boolean }
   | { type: "interpret_failed"; turnId: number }
   | { type: "played"; leg: Leg; mark: string };
@@ -72,17 +91,33 @@ export type Action =
   | { type: "speak"; leg: Leg; text: string; mark: string; turnId: number; private: boolean }
   | { type: "chime"; leg: Leg }
   | { type: "interpret"; turn: Turn }
+  /** The buyer chose another language: speech services and phrases switch to it. */
+  | { type: "set_language"; leg: "buyer"; language: LanguageCode }
   | { type: "hangup"; leg: Leg }
   | { type: "ended"; reason: EndReason };
 
 export const other = (leg: Leg): Leg => (leg === "seller" ? "buyer" : "seller");
 
-export function initialState(): CoordinatorState {
-  return { phase: "idle", turn: null, playing: [], connected: [], endReason: null, pendingEnd: null, expect: null, nextId: 1 };
+export function initialState(buyerLanguage: LanguageCode = "bn-IN"): CoordinatorState {
+  return {
+    phase: "idle", turn: null, playing: [], connected: [], endReason: null, pendingEnd: null, expect: null,
+    buyerLanguage, choices: languageChoices(buyerLanguage), tries: 0, languagePrompt: "languageCheck", consent: null, nextId: 1,
+  };
 }
 
 /** Phases where a leg dropping is answered by telling the other side. */
-const LIVE: Phase[] = ["buyer_opening", "listening", "interpreting", "speaking"];
+const LIVE: Phase[] = ["buyer_language", "buyer_consent", "buyer_opening", "listening", "interpreting", "speaking"];
+const OPENING: Phase[] = ["buyer_language", "buyer_consent"];
+
+const playingOn = (state: CoordinatorState, leg: Leg) => state.playing.some((name) => name.startsWith(`${leg}-`));
+
+/** Whether a leg's voice is being listened to now; otherwise its recogniser hears silence. */
+export function isOpen(state: CoordinatorState, leg: Leg): boolean {
+  if (state.phase === "listening") return !state.expect || state.expect === leg;
+  // In the opening only the buyer answers, once the question has finished playing.
+  if (OPENING.includes(state.phase)) return leg === "buyer" && !playingOn(state, "buyer");
+  return false;
+}
 
 export function step(state: CoordinatorState, event: CoordinatorEvent): { state: CoordinatorState; actions: Action[] } {
   const s: CoordinatorState = { ...state, playing: [...state.playing], connected: [...state.connected] };
@@ -101,14 +136,24 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
     s.connected = [];
     actions.push({ type: "ended", reason });
   };
-  /** Says goodbye on one leg, then ends the call once it has played. */
-  const endAfter = (leg: Leg, phrase: PhraseKey, reason: EndReason) => {
+  /** Says goodbye (on one or both legs), then ends the call once it has played. */
+  const endAfter = (leg: Leg, phrase: PhraseKey, reason: EndReason, also?: [Leg, PhraseKey]) => {
     s.phase = "ending";
     s.turn = null;
     s.expect = null;
     s.pendingEnd = reason;
     s.playing = [];
     say(leg, phrase);
+    if (also) say(...also);
+  };
+  const askLanguage = (prompt: CoordinatorState["languagePrompt"]) => {
+    s.languagePrompt = prompt;
+    say("buyer", prompt);
+  };
+  const askConsent = () => {
+    s.phase = "buyer_consent";
+    s.tries = 0;
+    say("buyer", "consent");
   };
 
   if (s.phase === "ended") {
@@ -135,10 +180,12 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
           say("seller", "callingBuyer");
           actions.push({ type: "dial", leg: "buyer" });
         } else if (leg === "buyer" && s.phase === "dialing_buyer") {
-          s.phase = "buyer_opening";
+          // Disclosure and language first; the seller is told what is happening meanwhile.
+          s.phase = "buyer_language";
+          s.tries = 0;
           s.playing = [];
-          say("buyer", "buyerHello");
-          say("seller", "buyerJoined");
+          say("seller", "buyerAnswered");
+          askLanguage("languageCheck");
         }
         break;
       }
@@ -162,16 +209,51 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
     }
 
     case "transcript": {
+      if (OPENING.includes(s.phase)) {
+        // Only the buyer answers here: by key at any time, by voice once the question has played.
+        if (event.leg !== "buyer" || (!event.digit && playingOn(s, "buyer"))) break;
+        if (!event.digit && !event.unclear && !event.text.trim()) break;
+        if (s.phase === "buyer_language") {
+          const answer = event.unclear ? null : chooseLanguage(event.text, event.digit, s.buyerLanguage, s.choices);
+          if (answer && "language" in answer) {
+            if (answer.language !== s.buyerLanguage) {
+              s.buyerLanguage = answer.language;
+              actions.push({ type: "set_language", leg: "buyer", language: answer.language });
+            }
+            askConsent();
+          } else if (++s.tries >= OPENING_TRIES) {
+            askConsent(); // keep the saved language
+          } else {
+            askLanguage(answer ? "languageChoices" : s.languagePrompt);
+          }
+        } else {
+          const answer = event.unclear ? null : (digitAnswer(event.digit) ?? yesNo(event.text));
+          if (answer === "yes") {
+            s.consent = true;
+            s.phase = "buyer_opening";
+            s.playing = [];
+            say("buyer", "buyerHello");
+            say("seller", "buyerJoined");
+          } else if (answer === "no" || ++s.tries >= OPENING_TRIES) {
+            // No consent, or still no clear yes after three tries: never relay without it.
+            s.consent = false;
+            endAfter("buyer", "consentDeclined", "buyer_declined", ["seller", "buyerDeclined"]);
+          } else {
+            say("buyer", s.tries >= 2 ? "keypadHint" : "consent");
+          }
+        }
+        break;
+      }
       // First final transcript wins the floor; anything else is ignored until playback ends.
-      if (s.phase !== "listening" || (!event.text.trim() && !event.digit)) break;
+      if (s.phase !== "listening" || (!event.text.trim() && !event.digit && !event.unclear)) break;
       // After a question, only the person asked may answer.
       if (s.expect && event.leg !== s.expect) break;
       const turn: Turn = { id: s.nextId++, speaker: event.leg, text: event.text.trim(), ...(event.digit ? { digit: event.digit } : {}) };
       s.phase = "interpreting";
       s.turn = turn;
       s.expect = null;
-      // A key press needs no "passing it on": it is answered at once.
-      if (!event.digit) {
+      // A key press or unclear speech needs no "passing it on": it is answered at once.
+      if (!event.digit && !event.unclear) {
         actions.push({ type: "chime", leg: event.leg });
         say(event.leg, "filler");
       }

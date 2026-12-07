@@ -8,8 +8,9 @@ import { EndpointDetector } from "../endpoint.js";
 import type { Log } from "../log.js";
 import type { Leg, LegEvent, TelephonyAdapter } from "../telephony.js";
 import { TurnTimer, type TurnTiming } from "../timing.js";
-import { initialState, other, step, type Action, type CoordinatorEvent, type CoordinatorState, type EndReason } from "./coordinator.js";
-import { PHRASES_FOR, phraseText, type PhraseKey } from "./phrases.js";
+import { isOpen, initialState, other, step, type Action, type CoordinatorEvent, type CoordinatorState, type EndReason } from "./coordinator.js";
+import { optionsText, PHRASES_FOR, phraseText, type PhraseKey } from "./phrases.js";
+import { rms } from "../audio.js";
 import type { Listener, Speech, Voice } from "./speech.js";
 import { DealDesk, type Interpreter } from "./deal-desk.js";
 import type { Floors } from "@/lib/deal/types";
@@ -34,32 +35,45 @@ export interface SessionDeps {
 }
 
 const CHIME = tone(160, 660, 0.15);
+/** This much loud audio with an empty transcript counts as "could not make it out". */
+const UNCLEAR_AFTER_MS = 600;
 
 interface LegRuntime {
   listener?: Listener;
   voice?: Voice;
   detector: EndpointDetector;
   lastVoiceAt: number;
+  /** Loud audio heard since the last transcript: enough means someone spoke, even if nothing was made out. */
+  voicedMs: number;
   /** Audio is played one piece after another on each leg. */
   out: Promise<void>;
 }
 
 export class CallSession {
-  state: CoordinatorState = initialState();
+  state: CoordinatorState;
   readonly desk: DealDesk;
   readonly timings: TurnTiming[] = [];
   readonly startedAt = new Date();
   endedAt: Date | null = null;
   private readonly legs: Record<Leg, LegRuntime> = {
-    seller: { detector: new EndpointDetector(), lastVoiceAt: 0, out: Promise.resolve() },
-    buyer: { detector: new EndpointDetector(), lastVoiceAt: 0, out: Promise.resolve() },
+    seller: { detector: new EndpointDetector(), lastVoiceAt: 0, voicedMs: 0, out: Promise.resolve() },
+    buyer: { detector: new EndpointDetector(), lastVoiceAt: 0, voicedMs: 0, out: Promise.resolve() },
   };
   /** Marks sent and not yet confirmed, with their fallback timers. */
   private readonly marks = new Map<string, { leg: Leg; timer: NodeJS.Timeout }>();
   private readonly timer = new TurnTimer();
   private onEnd: ((reason: EndReason) => void)[] = [];
 
-  constructor(readonly id: string, readonly seller: Person, readonly buyer: Person, private readonly deps: SessionDeps) {
+  readonly seller: Person;
+  readonly buyer: Person;
+  /** The buyer's language before the opening, as saved on their profile. */
+  readonly savedBuyerLanguage: LanguageCode;
+
+  constructor(readonly id: string, seller: Person, buyer: Person, private readonly deps: SessionDeps) {
+    this.seller = { ...seller };
+    this.buyer = { ...buyer };
+    this.savedBuyerLanguage = buyer.language;
+    this.state = initialState(buyer.language);
     this.desk = new DealDesk({ seller: seller.language, buyer: buyer.language }, deps.interpreter, deps.floors);
   }
 
@@ -72,8 +86,8 @@ export class CallSession {
   }
 
   /** Synthesises this call's fixed phrases while the phones ring. */
-  prepare(): void {
-    for (const leg of ["seller", "buyer"] as Leg[]) {
+  prepare(only?: Leg): void {
+    for (const leg of only ? [only] : (["seller", "buyer"] as Leg[])) {
       for (const key of PHRASES_FOR[leg]) {
         this.deps.speech.phrase(this.text(key, leg), this.person(leg).language).catch((error) => this.deps.log.warn("phrase failed", { key, error: String(error) }));
       }
@@ -97,13 +111,14 @@ export class CallSession {
   audio(leg: Leg, pcm: Int16Array): void {
     const runtime = this.legs[leg];
     if (!runtime.listener) return;
-    // Half-duplex: only while listening does anyone's voice count. Otherwise the recogniser
+    // Half-duplex: a leg's voice counts only while it may speak. Otherwise its recogniser
     // hears silence, so neither the other side nor our own playback is transcribed.
-    if (this.state.phase !== "listening") {
+    if (!isOpen(this.state, leg)) {
       runtime.listener.send(pcmToBuffer(silence(samplesToMs(pcm.length))));
       return;
     }
     runtime.listener.send(pcmToBuffer(pcm));
+    if (rms(pcm) >= 0.02) runtime.voicedMs += samplesToMs(pcm.length);
     const before = runtime.detector.lastVoiceMs;
     runtime.detector.push(pcm);
     if (runtime.detector.lastVoiceMs !== before) runtime.lastVoiceAt = Date.now();
@@ -115,9 +130,18 @@ export class CallSession {
 
   // ---- The loop ------------------------------------------------------------------------
 
-  /** A keypad press on a leg: 1 = yes, 2 = no. */
+  /** A keypad press: 1 = yes, 2 = no; in the language question, 1 to 3 pick a language. */
   dtmf(leg: Leg, digit: string): void {
-    if (digit === "1" || digit === "2") this.dispatch({ type: "transcript", leg, text: "", digit });
+    if (["1", "2", "3"].includes(digit)) this.dispatch({ type: "transcript", leg, text: "", digit });
+  }
+
+  /** A final transcript. An empty one after real speech means "could not make it out". */
+  private heard(leg: Leg, text: string): void {
+    const runtime = this.legs[leg];
+    const spoke = runtime.voicedMs >= UNCLEAR_AFTER_MS;
+    runtime.voicedMs = 0;
+    if (text.trim()) this.dispatch({ type: "transcript", leg, text });
+    else if (spoke && isOpen(this.state, leg)) this.dispatch({ type: "transcript", leg, text: "", unclear: true });
   }
 
   dispatch(event: CoordinatorEvent): void {
@@ -175,6 +199,15 @@ export class CallSession {
       case "interpret":
         void this.interpret(action.turn.id, action.turn.speaker, action.turn.text, action.turn.digit);
         break;
+      case "set_language":
+        log.info("buyer chose a language", { session: this.id, from: this.buyer.language, to: action.language });
+        this.buyer.language = action.language;
+        this.desk.setLanguage("buyer", action.language);
+        this.legs.buyer.voice?.close();
+        this.legs.buyer.voice = this.deps.speech.voice(action.language);
+        this.reopenListener("buyer");
+        this.prepare("buyer");
+        break;
       case "hangup":
         void phone.hangup({ sessionId: this.id, leg: action.leg });
         this.closeLeg(action.leg);
@@ -193,7 +226,13 @@ export class CallSession {
   }
 
   private text(key: PhraseKey, leg: Leg): string {
-    return phraseText(key, this.person(leg).language, { seller: this.seller.name, buyer: this.buyer.name, other: this.person(other(leg)).name });
+    const language = this.person(leg).language;
+    return phraseText(key, language, {
+      seller: this.seller.name,
+      buyer: this.buyer.name,
+      other: this.person(other(leg)).name,
+      options: optionsText(language, this.state.choices),
+    });
   }
 
   private send(leg: Leg, audio: Buffer): void {
@@ -279,11 +318,25 @@ export class CallSession {
     const runtime = this.legs[leg];
     if (runtime.listener || this.state.phase === "ended") return;
     const { language } = this.person(leg);
-    runtime.listener = this.deps.speech.listen(language, {
-      onFinal: (text) => this.dispatch({ type: "transcript", leg, text }),
+    this.listenOn(leg);
+    runtime.voice = this.deps.speech.voice(language);
+  }
+
+  /**
+   * Each side is heard in its own language. Not "auto": tested on 7 Dec 2026, auto wrote
+   * Bengali in Latin letters ("Hyan, Banglay kotha bolun"), while bn-IN was exact.
+   */
+  private listenOn(leg: Leg): void {
+    this.legs[leg].listener = this.deps.speech.listen(this.person(leg).language, {
+      onFinal: (text) => this.heard(leg, text),
       onSpeechEnd: () => this.state.phase === "listening" && this.timer.mark("sttSpeechEnd"),
     });
-    runtime.voice = this.deps.speech.voice(language);
+  }
+
+  private reopenListener(leg: Leg): void {
+    if (!this.legs[leg].listener) return;
+    this.legs[leg].listener!.close();
+    this.listenOn(leg);
   }
 
   private closeLeg(leg: Leg): void {
@@ -301,7 +354,7 @@ export class CallSession {
       phase: this.state.phase,
       endReason: this.state.endReason,
       seller: { name: this.seller.name, language: this.seller.language },
-      buyer: { name: this.buyer.name, language: this.buyer.language },
+      buyer: { name: this.buyer.name, language: this.buyer.language, savedLanguage: this.savedBuyerLanguage, consent: this.state.consent },
       turns: this.desk.sharedRecord(),
       sellerNotes: this.desk.record.filter((entry) => entry.visibility === "seller_only"),
       deal: this.desk.finalTerms(),

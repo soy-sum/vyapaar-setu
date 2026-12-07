@@ -6,7 +6,7 @@
 // Seller-only lines (floor nudges) are marked private and may only go to the seller's leg.
 
 import { dealContext } from "@/lib/deal/context";
-import { createDeal, processTurn, requestClose } from "@/lib/deal/engine";
+import { createDeal, didntCatch, processTurn, requestClose } from "@/lib/deal/engine";
 import { renderAction, renderTerm, renderValue } from "@/lib/deal/lines";
 import { hasNumbers } from "@/lib/deal/offers";
 import { computeTotals } from "@/lib/deal/pricing";
@@ -16,31 +16,16 @@ import { fill, SETU_LINES } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
 import type { ExtractInput } from "@/lib/providers/types";
 import type { Leg } from "../telephony.js";
+import { digitAnswer, yesNo } from "./answers.js";
 import { other, type Output } from "./coordinator.js";
+
+export { digitAnswer, yesNo };
 
 export interface Interpreter {
   extract(input: ExtractInput): Promise<Extraction>;
 }
 
-// ---- Yes and no, without asking the LLM ------------------------------------------------
-
-const YES = ["हाँ", "हां", "हा", "हाँजी", "जी", "ठीक", "सही", "पक्का", "पक्की", "होय", "हो", "हय", "बरोबर", "হ্যাঁ", "হাঁ", "হ্যা", "ঠিক", "আছে", "পাকা", "ਹਾਂ", "ਹਾਂਜੀ", "ਜੀ", "ਠੀਕ", "ਪੱਕਾ", "ಹೌದು", "ಸರಿ", "ಓಕೆ", "yes", "yeah", "haan", "han", "ha", "ji", "ok", "okay", "okey", "sure", "correct", "right", "done", "pakka", "theek", "thik", "hai", "है", "हैं", "ঠিকই", "बिल्कुल", "একদম", "confirm", "confirmed"];
-const NO = ["नहीं", "नही", "ना", "न", "नाही", "नको", "না", "নাহ", "নয়", "ਨਹੀਂ", "ਨਾ", "ಇಲ್ಲ", "ಬೇಡ", "no", "nahi", "nahin", "nope", "na", "not"];
-const YES_SET = new Set(YES.map((w) => w.toLowerCase()));
-const NO_SET = new Set(NO.map((w) => w.toLowerCase()));
-
-/** "yes" or "no" for a short answer made only of such words; null for anything else. */
-export function yesNo(text: string): "yes" | "no" | null {
-  const words = text.toLowerCase().normalize("NFC").split(/[\s,.!?।॥'"-]+/u).filter(Boolean);
-  if (words.length === 0 || words.length > 4) return null;
-  const yes = words.some((w) => YES_SET.has(w));
-  const no = words.some((w) => NO_SET.has(w));
-  if (yes === no) return null;
-  // Every word must be part of the answer, so "हाँ, 45 दिन" still goes to the interpreter.
-  return words.every((w) => YES_SET.has(w) || NO_SET.has(w)) ? (yes ? "yes" : "no") : null;
-}
-
-export const digitAnswer = (digit: string | undefined) => (digit === "1" ? "yes" : digit === "2" ? "no" : null);
+// ---- Yes and no ----------------------------------------------------------------------
 
 const SAID_YES: Record<LanguageCode, string> = { "hi-IN": "हाँ।", "bn-IN": "হ্যাঁ।", "en-IN": "Yes.", "mr-IN": "होय.", "pa-IN": "ਹਾਂ।", "kn-IN": "ಹೌದು." };
 const SAID_NO: Record<LanguageCode, string> = { "hi-IN": "नहीं।", "bn-IN": "না।", "en-IN": "No.", "mr-IN": "नाही.", "pa-IN": "ਨਹੀਂ।", "kn-IN": "ಇಲ್ಲ." };
@@ -153,9 +138,35 @@ export class DealDesk {
   /** The last question Setu put to each side, so a bare answer is understood. */
   private lastQuestion: Record<Leg, DealAction | null> = { seller: null, buyer: null };
   private turnNo = 0;
+  private readonly languages: Record<Leg, LanguageCode>;
 
-  constructor(private readonly languages: Record<Leg, LanguageCode>, private readonly interpreter: Interpreter, floors?: Floors) {
+  constructor(languages: Record<Leg, LanguageCode>, private readonly interpreter: Interpreter, floors?: Floors) {
+    this.languages = { ...languages };
     this.deal = { ...createDeal(), ...(floors ? { floors } : {}) };
+  }
+
+  /** The buyer chose another language in the opening. */
+  setLanguage(leg: Leg, language: LanguageCode): void {
+    this.languages[leg] = language;
+  }
+
+  /** Whether this side was just asked a yes/no question (figure check or read-back). */
+  private yesNoPending(leg: Leg): boolean {
+    return this.check?.party === leg || this.deal.phase === "awaiting_confirmation";
+  }
+
+  /** After a second failure on a yes/no question, the keypad is offered. */
+  private withKeypadHint(leg: Leg, result: TurnResult, repeated: boolean): TurnResult {
+    if (repeated && this.yesNoPending(leg)) result.outputs.push({ leg, phrase: "keypadHint" });
+    return result;
+  }
+
+  /** Speech was heard but nothing could be made of it (an empty transcript). */
+  private unclear(speaker: Leg): TurnResult {
+    const { state, actions } = didntCatch(this.deal, speaker);
+    this.deal = state;
+    const repeated = actions.some((a) => a.type === "didnt_catch" && a.repeated);
+    return this.withKeypadHint(speaker, { outputs: outputsFor(state, actions, this.languages), expect: this.check?.party === speaker ? speaker : null, finish: false }, repeated);
   }
 
   /** Handles one turn. Throws if the interpreter fails, so the caller can retry or ask again. */
@@ -172,6 +183,7 @@ export class DealDesk {
       }
       return this.apply(speaker, extraction);
     }
+    if (!text && !digit) return this.unclear(speaker);
     // Anything other than a yes or no replaces the turn that was being checked.
     if (this.check?.party === speaker) this.check = null;
 
@@ -179,6 +191,7 @@ export class DealDesk {
     if (answer && this.deal.phase === "awaiting_confirmation") {
       return this.apply(speaker, answerExtraction(answer, text || digit!, this.languages[listener]));
     }
+    // A key with nothing to answer is ignored.
     if (!text) return { outputs: [], expect: null, finish: false };
 
     const extraction = await this.interpreter.extract({
@@ -223,7 +236,8 @@ export class DealDesk {
     // After a question to one side, only that side may answer. The read-back goes to both.
     const asked = actions.filter((a) => a.type.startsWith("ask_")).map((a) => a.to);
     const expect = state.phase === "awaiting_confirmation" ? null : asked.length === 1 ? asked[0] : null;
-    return { outputs, expect, finish: confirmed };
+    const repeated = actions.some((a) => a.type === "didnt_catch" && a.repeated);
+    return this.withKeypadHint(speaker, { outputs, expect, finish: confirmed }, repeated);
   }
 
   private note(speaker: Leg, original: string, translated: string | null, translatedLang: LanguageCode | null) {
