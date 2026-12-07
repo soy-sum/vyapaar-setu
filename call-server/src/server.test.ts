@@ -100,3 +100,40 @@ describe("echo call, end to end with a fake Exotel", () => {
     ws.close();
   });
 });
+
+describe("POST /calls/start", () => {
+  const env = { EXOTEL_SID: "a", EXOTEL_API_KEY: "k", EXOTEL_API_TOKEN: "t", EXOTEL_SUBDOMAIN: "api.exotel.com", EXOPHONE: "080", EXOTEL_APP_ID: "1", PUBLIC_HOST: "x.example", WEBHOOK_SECRET: "tok" };
+  const body = { seller: { name: "Soumya", phone: "+919800000001", language: "hi-IN" }, buyer: { name: "Abhinav", phone: "+919800000002", language: "bn-IN" } };
+  const post = (base: string, payload: unknown) => fetch(`${base}/calls/start`, { method: "POST", headers: { "x-webhook-secret": "tok" }, body: JSON.stringify(payload) });
+
+  it("checks the two people and names missing keys", async () => {
+    const base = await start(env);
+    expect((await post(base, { ...body, buyer: { name: "A", phone: "12", language: "bn-IN" } })).status).toBe(400);
+    expect((await post(base, { ...body, seller: { ...body.seller, language: "fr-FR" } })).status).toBe(400);
+    const res = await post(base, body);
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { missing: string[] }).missing).toEqual(["SARVAM_API_KEY", "GEMINI_API_KEY"]);
+  });
+
+  it("rings the seller first and reports the call", async () => {
+    const { ExotelAdapter } = await import("./exotel/adapter.js");
+    const dialled: string[] = [];
+    const phone = new ExotelAdapter(silentLog, env, async (_url, init) => {
+      dialled.push(String(new URLSearchParams(String(init?.body)).get("CustomField")));
+      return new Response(JSON.stringify({ Call: { Sid: `CA${dialled.length}` } }));
+    });
+    const speech = { listen: () => ({ send() {}, close() {} }), voice: () => ({ speak: async () => {}, close() {} }), phrase: async () => Buffer.alloc(0) };
+    const { server } = createCallServer(silentLog, env, phone, { speech, translator: { translate: async ({ text }) => text } });
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    running.push(server);
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const res = await post(base, body);
+    const { id, phase } = (await res.json()) as { id: string; phase: string };
+    expect(phase).toBe("dialing_seller");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(dialled).toEqual([`${id}:seller`]);
+    const summary = (await (await fetch(`${base}/calls/${id}`, { headers: { "x-webhook-secret": "tok" } })).json()) as { phase: string; seller: { name: string } };
+    expect(summary).toMatchObject({ phase: "dialing_seller", seller: { name: "Soumya" } });
+    expect((await fetch(`${base}/calls/${id}`)).status).toBe(403);
+  });
+});

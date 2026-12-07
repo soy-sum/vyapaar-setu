@@ -3,12 +3,18 @@
 //   GET  /exotel/voicebot-url    Exotel asks where to stream a call's audio  (token required)
 //   POST /exotel/status          Exotel call status callback                 (token required)
 //   POST /test/call              M1 test: ring a phone in "echo" or "sarvam" mode (token required)
+//   POST /calls/start            M2: ring the seller, then the buyer, and relay (token required)
+//   GET  /calls/:id              a deal call's phase and shared record (token required)
 //   WS   /media                  the call's audio, both ways                 (token required)
 
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { WebSocketServer } from "ws";
-import { EXOTEL_KEYS, KeyNotSetError, maskPhone, missing, SARVAM_KEYS, setting } from "./config.js";
+import { isLanguageCode } from "@/lib/languages";
+import { CallSession, type Person } from "./call/session.js";
+import { SarvamSpeech, type Speech } from "./call/speech.js";
+import { GeminiTranslator, type Translator } from "./call/translator.js";
+import { EXOTEL_KEYS, KeyNotSetError, maskPhone, missing, requireSettings, SARVAM_KEYS, setting } from "./config.js";
 import { ExotelAdapter, ExotelError } from "./exotel/adapter.js";
 import type { Log } from "./log.js";
 import { EchoMode } from "./modes/echo.js";
@@ -71,14 +77,45 @@ export function parseFields(body: string, contentType = ""): Record<string, stri
   return Object.fromEntries(new URLSearchParams(body));
 }
 
-export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env, phone = new ExotelAdapter(log, env)) {
+export interface ServerOptions {
+  /** Stand-ins for tests; by default they are built from the environment when a call starts. */
+  speech?: Speech;
+  translator?: Translator;
+}
+
+const PHONE = /^\+?\d{10,13}$/;
+
+/** Reads one side of a /calls/start body; null if it is not usable. */
+export function readPerson(value: unknown, fallbackLanguage: string): Person | null {
+  const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const phone = typeof v.phone === "string" ? v.phone.replace(/[\s-]/g, "") : "";
+  const name = typeof v.name === "string" ? v.name.trim().slice(0, 40) : "";
+  const language = v.language ?? fallbackLanguage;
+  if (!PHONE.test(phone) || !name || !isLanguageCode(language)) return null;
+  return { name, phone, language };
+}
+
+export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env, phone = new ExotelAdapter(log, env), options: ServerOptions = {}) {
   const modes = new Map<string, Mode>();
   const pendingKinds = new Map<string, TestKind>();
+  // Calls stay in memory: this is why the server must run as exactly one instance.
+  const sessions = new Map<string, CallSession>();
+  let speech = options.speech;
 
-  phone.onAudio((ref, pcm) => modes.get(refKey(ref))?.audio(pcm));
-  phone.onMark((ref, name) => modes.get(refKey(ref))?.mark(name));
+  phone.onAudio((ref, pcm) => {
+    const session = sessions.get(ref.sessionId);
+    if (session) session.audio(ref.leg, pcm);
+    else modes.get(refKey(ref))?.audio(pcm);
+  });
+  phone.onMark((ref, name) => {
+    const session = sessions.get(ref.sessionId);
+    if (session) session.mark(ref.leg, name);
+    else modes.get(refKey(ref))?.mark(name);
+  });
   phone.onDtmf((ref, digit) => log.info("dtmf", { leg: refKey(ref), digit }));
   phone.onLegEvent((ref, event) => {
+    const session = sessions.get(ref.sessionId);
+    if (session) return session.legEvent(ref.leg, event);
     const key = refKey(ref);
     if (event === "connected") {
       const kind = pendingKinds.get(key) ?? "echo";
@@ -112,7 +149,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
       if (req.method === "GET" && url.pathname === "/health") {
         return json(res, 200, { ok: true, missing: { exotel: missing(EXOTEL_KEYS, env), sarvam: missing(SARVAM_KEYS, env) }, activeLegs: modes.size });
       }
-      if (url.pathname.startsWith("/exotel/") || url.pathname.startsWith("/test/")) {
+      if (url.pathname.startsWith("/exotel/") || url.pathname.startsWith("/test/") || url.pathname.startsWith("/calls")) {
         if (!token()) return json(res, 503, { error: "KEY_NOT_SET", missing: ["WEBHOOK_SECRET"] });
         const given = url.searchParams.get("token") ?? req.headers["x-webhook-secret"]?.toString();
         if (!sameSecret(given, token())) return json(res, 403, { error: "FORBIDDEN" });
@@ -135,6 +172,28 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         const { callId } = await phone.dial(to.replace(/[\s-]/g, ""), "seller", sessionId);
         log.info("test call", { sessionId, mode: kind, to: maskPhone(to) });
         return json(res, 200, { sessionId, callId, mode: kind });
+      }
+      if (req.method === "POST" && url.pathname === "/calls/start") {
+        const body = JSON.parse((await readBody(req)) || "{}") as { seller?: unknown; buyer?: unknown };
+        const seller = readPerson(body.seller, "hi-IN");
+        const buyer = readPerson(body.buyer, "bn-IN");
+        if (!seller || !buyer) return json(res, 400, { error: "BAD_PARTIES", hint: "seller and buyer each need name, phone and a language code such as hi-IN" });
+        requireSettings(EXOTEL_KEYS, env);
+        const keys = requireSettings([...(options.speech ? [] : SARVAM_KEYS), ...(options.translator ? [] : ["GEMINI_API_KEY"])], env);
+        speech ??= new SarvamSpeech(keys.SARVAM_API_KEY, log);
+        const translator = options.translator ?? new GeminiTranslator(keys.GEMINI_API_KEY, setting("GEMINI_MODEL", env) ?? undefined);
+        const id = randomUUID().slice(0, 8);
+        const session = new CallSession(id, seller, buyer, { phone, speech, translator, log });
+        sessions.set(id, session);
+        // Kept for an hour after it ends so its record can still be read.
+        session.whenEnded(() => setTimeout(() => sessions.delete(id), 3_600_000).unref());
+        session.start();
+        return json(res, 200, { id, phase: session.state.phase });
+      }
+      const callMatch = /^\/calls\/([\w-]+)$/.exec(url.pathname);
+      if (req.method === "GET" && callMatch) {
+        const session = sessions.get(callMatch[1]);
+        return session ? json(res, 200, session.summary()) : json(res, 404, { error: "UNKNOWN_CALL" });
       }
       return json(res, 404, { error: "NOT_FOUND" });
     } catch (error) {
@@ -159,5 +218,5 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
     });
   });
 
-  return { server, phone };
+  return { server, phone, sessions };
 }

@@ -1,0 +1,195 @@
+// The call's state machine (SPEC-phone-calls 4.2). Plain code: no AI decides who speaks or
+// what happens next. `step` is pure: it takes the state and one event and returns the new
+// state and the actions for the runner to carry out. The runner feeds results back as events.
+//
+// M2 scope: dialling, greetings, the relay loop with one speaker at a time, and endings.
+// The buyer's opening (disclosure, language, consent), the deal engine and the read-back
+// come in M3 and M4.
+
+import type { Leg, LegEvent } from "../telephony.js";
+import type { PhraseKey } from "./phrases.js";
+
+export type Phase =
+  | "idle"
+  | "dialing_seller"
+  | "dialing_buyer" // the seller hears "calling the buyer" while this rings
+  | "buyer_opening"
+  | "listening"
+  | "translating"
+  | "speaking"
+  | "ending"
+  | "ended";
+
+export type EndReason =
+  | "seller_no_answer"
+  | "buyer_no_answer"
+  | "buyer_busy"
+  | "seller_hung_up"
+  | "buyer_hung_up"
+  | "seller_dropped"
+  | "buyer_dropped";
+
+export interface Turn {
+  id: number;
+  speaker: Leg;
+  text: string;
+}
+
+export interface CoordinatorState {
+  phase: Phase;
+  turn: Turn | null;
+  /** Marks we are waiting for: audio still playing on a leg. */
+  playing: string[];
+  /** Legs whose audio stream is open. */
+  connected: Leg[];
+  endReason: EndReason | null;
+  /** What ends the call once the goodbye has played. */
+  pendingEnd: EndReason | null;
+  nextId: number;
+}
+
+export type CoordinatorEvent =
+  | { type: "start" }
+  | { type: "leg"; leg: Leg; event: LegEvent }
+  | { type: "transcript"; leg: Leg; text: string }
+  | { type: "translated"; turnId: number; text: string }
+  | { type: "translate_failed"; turnId: number }
+  | { type: "played"; leg: Leg; mark: string };
+
+export type Action =
+  | { type: "dial"; leg: Leg }
+  /** A fixed phrase, cached as audio. */
+  | { type: "say"; leg: Leg; phrase: PhraseKey; mark: string }
+  /** Live text in the listener's language. */
+  | { type: "speak"; leg: Leg; text: string; mark: string; turnId: number }
+  | { type: "chime"; leg: Leg }
+  | { type: "translate"; turn: Turn }
+  | { type: "hangup"; leg: Leg }
+  | { type: "ended"; reason: EndReason };
+
+export const other = (leg: Leg): Leg => (leg === "seller" ? "buyer" : "seller");
+
+export function initialState(): CoordinatorState {
+  return { phase: "idle", turn: null, playing: [], connected: [], endReason: null, pendingEnd: null, nextId: 1 };
+}
+
+/** Phases where a leg dropping is answered by telling the other side. */
+const LIVE: Phase[] = ["buyer_opening", "listening", "translating", "speaking"];
+
+export function step(state: CoordinatorState, event: CoordinatorEvent): { state: CoordinatorState; actions: Action[] } {
+  const s: CoordinatorState = { ...state, playing: [...state.playing], connected: [...state.connected] };
+  const actions: Action[] = [];
+  const mark = (leg: Leg, what: string) => {
+    const name = `${leg}-${what}-${s.nextId++}`;
+    s.playing.push(name);
+    return name;
+  };
+  const say = (leg: Leg, phrase: PhraseKey) => actions.push({ type: "say", leg, phrase, mark: mark(leg, phrase) });
+  const end = (reason: EndReason) => {
+    s.phase = "ended";
+    s.endReason = reason;
+    s.turn = null;
+    for (const leg of s.connected) actions.push({ type: "hangup", leg });
+    s.connected = [];
+    actions.push({ type: "ended", reason });
+  };
+  /** Says goodbye on one leg, then ends the call once it has played. */
+  const endAfter = (leg: Leg, phrase: PhraseKey, reason: EndReason) => {
+    s.phase = "ending";
+    s.turn = null;
+    s.pendingEnd = reason;
+    s.playing = [];
+    say(leg, phrase);
+  };
+
+  if (s.phase === "ended") {
+    // A leg that connects after the call is over is hung up at once.
+    if (event.type === "leg" && event.event === "connected") actions.push({ type: "hangup", leg: event.leg });
+    return { state: s, actions };
+  }
+
+  switch (event.type) {
+    case "start":
+      if (s.phase !== "idle") break;
+      s.phase = "dialing_seller";
+      actions.push({ type: "dial", leg: "seller" });
+      break;
+
+    case "leg": {
+      const { leg } = event;
+      if (event.event === "answered") break;
+      if (event.event === "connected") {
+        if (!s.connected.includes(leg)) s.connected.push(leg);
+        if (leg === "seller" && s.phase === "dialing_seller") {
+          // Ring the buyer straight away; the greeting plays while it rings.
+          s.phase = "dialing_buyer";
+          say("seller", "callingBuyer");
+          actions.push({ type: "dial", leg: "buyer" });
+        } else if (leg === "buyer" && s.phase === "dialing_buyer") {
+          s.phase = "buyer_opening";
+          s.playing = [];
+          say("buyer", "buyerHello");
+          say("seller", "buyerJoined");
+        }
+        break;
+      }
+      // The leg has gone: ended, no answer, busy or failed.
+      s.connected = s.connected.filter((l) => l !== leg);
+      if (s.phase === "ending") {
+        // The other side hung up during the goodbye: finish now.
+        if (s.connected.length === 0) end(s.pendingEnd ?? (leg === "seller" ? "seller_hung_up" : "buyer_hung_up"));
+        break;
+      }
+      if (leg === "seller") {
+        if (s.phase === "dialing_seller") end("seller_no_answer");
+        else if (LIVE.includes(s.phase)) endAfter("buyer", "lineDropped", event.event === "ended" ? "seller_hung_up" : "seller_dropped");
+        else end("seller_hung_up");
+      } else if (s.phase === "dialing_buyer") {
+        endAfter("seller", event.event === "busy" ? "buyerBusy" : "buyerNoAnswer", event.event === "busy" ? "buyer_busy" : "buyer_no_answer");
+      } else if (LIVE.includes(s.phase)) {
+        endAfter("seller", "lineDropped", event.event === "ended" ? "buyer_hung_up" : "buyer_dropped");
+      }
+      break;
+    }
+
+    case "transcript": {
+      // First final transcript wins the floor; anything else is ignored until playback ends.
+      if (s.phase !== "listening" || !event.text.trim()) break;
+      const turn = { id: s.nextId++, speaker: event.leg, text: event.text.trim() };
+      s.phase = "translating";
+      s.turn = turn;
+      actions.push({ type: "chime", leg: event.leg });
+      say(event.leg, "filler");
+      actions.push({ type: "translate", turn });
+      break;
+    }
+
+    case "translated": {
+      if (s.phase !== "translating" || s.turn?.id !== event.turnId) break;
+      const listener = other(s.turn.speaker);
+      s.phase = "speaking";
+      actions.push({ type: "speak", leg: listener, text: event.text, mark: mark(listener, "turn"), turnId: s.turn.id });
+      break;
+    }
+
+    case "translate_failed": {
+      if (s.phase !== "translating" || s.turn?.id !== event.turnId) break;
+      s.phase = "speaking";
+      say(s.turn.speaker, "repeat");
+      break;
+    }
+
+    case "played": {
+      s.playing = s.playing.filter((name) => name !== event.mark);
+      if (s.playing.length > 0) break;
+      if (s.phase === "speaking" || s.phase === "buyer_opening") {
+        s.phase = "listening";
+        s.turn = null;
+      } else if (s.phase === "ending") {
+        end(s.pendingEnd ?? "seller_hung_up");
+      }
+      break;
+    }
+  }
+  return { state: s, actions };
+}

@@ -4,7 +4,7 @@ Places real phone calls through Exotel and runs the audio through Sarvam. Spec:
 `SPEC-phone-calls.md` (kept outside the repo). One Node 20 process, **exactly one instance**:
 both legs of a deal call must reach the same process.
 
-Milestone 1 (now): one leg. Echo test and Sarvam test, with per-turn timings in the logs.
+Milestones done: M1 (one leg: echo and Sarvam tests) and M2 (two legs and the relay).
 
 ## Run it on your laptop
 
@@ -52,6 +52,27 @@ Log lines to look for: `sarvam: transcript`, `turn timing` (ms from when you sto
 talking: `sttSpeechEnd`, `transcript`, `ttsFirstAudio`, `firstAudioSent`) and, every 5 turns,
 `timing summary`. Trial calls may begin with an Exotel announcement before our greeting.
 
+### M2: a deal call between two phones
+
+```powershell
+npm run deal -- +91SELLER +91BUYER              # Hindi seller, Bengali buyer
+npm run deal -- +91SELLER +91BUYER hi-IN mr-IN  # any of hi, bn, pa, mr, kn, en (-IN)
+npm run translate:check                          # no phone: times Gemini on four deal lines
+```
+
+Setu rings the seller, tells her it is calling the buyer, rings the buyer, greets both, and
+then relays: one person speaks at a time. The speaker hears a chime and "one moment, passing
+it on" while the turn is translated; the listener then hears it in their own language. Audio
+from the other side is ignored until playback ends. If the buyer doesn't answer or is busy,
+or a line drops, the other side is told and the call ends. Both phones must be whitelisted
+on a trial account. Log lines: `turn heard`, `turn translated`, `turn timing`, `phase`.
+
+How it is built: `src/call/coordinator.ts` is a pure state machine (`step(state, event)` →
+new state and actions); `src/call/session.ts` carries out the actions (dial, play cached
+phrases, speak, translate, hang up) and feeds results back as events. Fixed phrases
+(`src/call/phrases.ts`, six languages) are synthesised while the phones ring. If Exotel
+never confirms a mark, the call carries on 3 s after the audio should have ended.
+
 ## Security
 
 - Keys live only in `call-server/.env` (ignored by git) or the host's environment settings.
@@ -65,4 +86,6 @@ talking: `sttSpeechEnd`, `transcript`, `ttsFirstAudio`, `firstAudioSent`) and, e
 - `src/audio.ts` PCM16 ↔ base64, Exotel chunking (320-byte frames, 3.2 KB minimum), WAV header strip
 - `src/endpoint.ts` loudness-based end-of-speech detector; `src/timing.ts` per-turn timings
 - `src/sarvam/` realtime speech-to-text (saaras:v4, 8 kHz) and streaming Bulbul (bulbul:v3, 8 kHz linear16)
+- `src/call/` M2: coordinator, session, phrases, speech services, Gemini translator
 - `src/modes/` M1 echo and Sarvam tests; `src/server.ts` routes
+- Shared code from the web app is imported with `@/` (for example `@/lib/languages`), as in the app

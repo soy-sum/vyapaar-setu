@@ -8,7 +8,9 @@
     "build": "tsc --noEmit",
     "test": "vitest run",
     "call": "tsx scripts/call.ts",
-    "sarvam:check": "tsx scripts/sarvam-check.ts"
+    "sarvam:check": "tsx scripts/sarvam-check.ts",
+    "translate:check": "tsx scripts/translate-check.ts",
+    "deal": "tsx scripts/deal.ts"
   },
   "type": "module",
   "dependencies": {
