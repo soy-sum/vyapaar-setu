@@ -4,7 +4,7 @@ Places real phone calls through Exotel and runs the audio through Sarvam. Spec:
 `SPEC-phone-calls.md` (kept outside the repo). One Node 20 process, **exactly one instance**:
 both legs of a deal call must reach the same process.
 
-Milestones done: M1 (one leg: echo and Sarvam tests) and M2 (two legs and the relay).
+Milestones done: M1 (one leg: echo and Sarvam tests), M2 (two legs and the relay) and M3 (the trust layer).
 
 ## Run it on your laptop
 
@@ -57,7 +57,7 @@ talking: `sttSpeechEnd`, `transcript`, `ttsFirstAudio`, `firstAudioSent`) and, e
 ```powershell
 npm run deal -- +91SELLER +91BUYER              # Hindi seller, Bengali buyer
 npm run deal -- +91SELLER +91BUYER hi-IN mr-IN  # any of hi, bn, pa, mr, kn, en (-IN)
-npm run translate:check                          # no phone: times Gemini on four deal lines
+npm run deal:check                               # no phone: the demo deal through Gemini and the engine
 ```
 
 Setu rings the seller, tells her it is calling the buyer, rings the buyer, greets both, and
@@ -73,6 +73,29 @@ phrases, speak, translate, hang up) and feeds results back as events. Fixed phra
 (`src/call/phrases.ts`, six languages) are synthesised while the phones ring. If Exotel
 never confirms a mark, the call carries on 3 s after the audio should have ended.
 
+### M3: the trust layer
+
+Every turn goes through the web app's own deal engine (`lib/deal`), unchanged:
+speech-to-text → the prototype's interpreter (`LlmProvider.extract`, which checks every number
+against the transcript) → `processTurn` → what each side hears, from the prototype's templates
+(`renderAction`). `src/call/deal-desk.ts` does this. So, on the phone:
+
+- **Units:** a price with no unit is asked of its speaker ("₹1,480 — per box or per kg?") and
+  the other side hears nothing until it is clear.
+- **Number check:** if the interpreter is unsure of a turn with figures (confidence below
+  `NUMBER_CHECK_BELOW`, default 0.85), its speaker hears the figures and says yes or no, or
+  presses 1 or 2. The listener never hears an unchecked figure.
+- **Floor nudge:** an offer below the floor is relayed, then Agent 1 tells only the seller.
+  Private lines are dropped for the buyer's leg twice over (`outputsFor` and the session).
+- **Close and read-back:** "deal final" (or agreeing with every term settled) reads the final
+  terms to both, each in their language, from templates. Each answers yes/no by voice or keypad;
+  a no goes back to bargaining with "what should change?". Both yes → confirmed → goodbye.
+- **Record:** `GET /calls/:id` returns the shared turns, `sellerNotes` (seller only) and the
+  final terms. The buyer must never be shown `sellerNotes`.
+
+Measured with `npm run deal:check`: each turn's interpretation takes 0.8–1.7 s; a yes or
+no to the read-back takes no LLM call.
+
 ## Security
 
 - Keys live only in `call-server/.env` (ignored by git) or the host's environment settings.
@@ -86,6 +109,6 @@ never confirms a mark, the call carries on 3 s after the audio should have ended
 - `src/audio.ts` PCM16 ↔ base64, Exotel chunking (320-byte frames, 3.2 KB minimum), WAV header strip
 - `src/endpoint.ts` loudness-based end-of-speech detector; `src/timing.ts` per-turn timings
 - `src/sarvam/` realtime speech-to-text (saaras:v4, 8 kHz) and streaming Bulbul (bulbul:v3, 8 kHz linear16)
-- `src/call/` M2: coordinator, session, phrases, speech services, Gemini translator
+- `src/call/` coordinator (state machine), session (runs it), deal-desk (engine + record), phrases, speech services
 - `src/modes/` M1 echo and Sarvam tests; `src/server.ts` routes
 - Shared code from the web app is imported with `@/` (for example `@/lib/languages`), as in the app

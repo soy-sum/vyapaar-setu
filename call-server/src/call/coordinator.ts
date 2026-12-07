@@ -2,9 +2,9 @@
 // what happens next. `step` is pure: it takes the state and one event and returns the new
 // state and the actions for the runner to carry out. The runner feeds results back as events.
 //
-// M2 scope: dialling, greetings, the relay loop with one speaker at a time, and endings.
-// The buyer's opening (disclosure, language, consent), the deal engine and the read-back
-// come in M3 and M4.
+// It knows nothing about deals: the session interprets each turn (speech, the deal engine,
+// the read-back) and hands back what each leg should hear. The buyer's opening (disclosure,
+// language, consent) comes in M4.
 
 import type { Leg, LegEvent } from "../telephony.js";
 import type { PhraseKey } from "./phrases.js";
@@ -15,12 +15,13 @@ export type Phase =
   | "dialing_buyer" // the seller hears "calling the buyer" while this rings
   | "buyer_opening"
   | "listening"
-  | "translating"
+  | "interpreting"
   | "speaking"
   | "ending"
   | "ended";
 
 export type EndReason =
+  | "confirmed"
   | "seller_no_answer"
   | "buyer_no_answer"
   | "buyer_busy"
@@ -33,7 +34,12 @@ export interface Turn {
   id: number;
   speaker: Leg;
   text: string;
+  /** A keypad press instead of speech. */
+  digit?: string;
 }
+
+/** What one leg hears as the result of a turn: a cached phrase or live text. */
+export type Output = { leg: Leg; phrase: PhraseKey; private?: boolean } | { leg: Leg; text: string; private?: boolean };
 
 export interface CoordinatorState {
   phase: Phase;
@@ -45,36 +51,38 @@ export interface CoordinatorState {
   endReason: EndReason | null;
   /** What ends the call once the goodbye has played. */
   pendingEnd: EndReason | null;
+  /** Only this leg may take the next turn (it was just asked something). */
+  expect: Leg | null;
   nextId: number;
 }
 
 export type CoordinatorEvent =
   | { type: "start" }
   | { type: "leg"; leg: Leg; event: LegEvent }
-  | { type: "transcript"; leg: Leg; text: string }
-  | { type: "translated"; turnId: number; text: string }
-  | { type: "translate_failed"; turnId: number }
+  | { type: "transcript"; leg: Leg; text: string; digit?: string }
+  | { type: "interpreted"; turnId: number; outputs: Output[]; expect?: Leg | null; finish?: boolean }
+  | { type: "interpret_failed"; turnId: number }
   | { type: "played"; leg: Leg; mark: string };
 
 export type Action =
   | { type: "dial"; leg: Leg }
   /** A fixed phrase, cached as audio. */
   | { type: "say"; leg: Leg; phrase: PhraseKey; mark: string }
-  /** Live text in the listener's language. */
-  | { type: "speak"; leg: Leg; text: string; mark: string; turnId: number }
+  /** Live text in that leg's language. Private lines go only to the seller. */
+  | { type: "speak"; leg: Leg; text: string; mark: string; turnId: number; private: boolean }
   | { type: "chime"; leg: Leg }
-  | { type: "translate"; turn: Turn }
+  | { type: "interpret"; turn: Turn }
   | { type: "hangup"; leg: Leg }
   | { type: "ended"; reason: EndReason };
 
 export const other = (leg: Leg): Leg => (leg === "seller" ? "buyer" : "seller");
 
 export function initialState(): CoordinatorState {
-  return { phase: "idle", turn: null, playing: [], connected: [], endReason: null, pendingEnd: null, nextId: 1 };
+  return { phase: "idle", turn: null, playing: [], connected: [], endReason: null, pendingEnd: null, expect: null, nextId: 1 };
 }
 
 /** Phases where a leg dropping is answered by telling the other side. */
-const LIVE: Phase[] = ["buyer_opening", "listening", "translating", "speaking"];
+const LIVE: Phase[] = ["buyer_opening", "listening", "interpreting", "speaking"];
 
 export function step(state: CoordinatorState, event: CoordinatorEvent): { state: CoordinatorState; actions: Action[] } {
   const s: CoordinatorState = { ...state, playing: [...state.playing], connected: [...state.connected] };
@@ -97,6 +105,7 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
   const endAfter = (leg: Leg, phrase: PhraseKey, reason: EndReason) => {
     s.phase = "ending";
     s.turn = null;
+    s.expect = null;
     s.pendingEnd = reason;
     s.playing = [];
     say(leg, phrase);
@@ -154,27 +163,40 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
 
     case "transcript": {
       // First final transcript wins the floor; anything else is ignored until playback ends.
-      if (s.phase !== "listening" || !event.text.trim()) break;
-      const turn = { id: s.nextId++, speaker: event.leg, text: event.text.trim() };
-      s.phase = "translating";
+      if (s.phase !== "listening" || (!event.text.trim() && !event.digit)) break;
+      // After a question, only the person asked may answer.
+      if (s.expect && event.leg !== s.expect) break;
+      const turn: Turn = { id: s.nextId++, speaker: event.leg, text: event.text.trim(), ...(event.digit ? { digit: event.digit } : {}) };
+      s.phase = "interpreting";
       s.turn = turn;
-      actions.push({ type: "chime", leg: event.leg });
-      say(event.leg, "filler");
-      actions.push({ type: "translate", turn });
+      s.expect = null;
+      // A key press needs no "passing it on": it is answered at once.
+      if (!event.digit) {
+        actions.push({ type: "chime", leg: event.leg });
+        say(event.leg, "filler");
+      }
+      actions.push({ type: "interpret", turn });
       break;
     }
 
-    case "translated": {
-      if (s.phase !== "translating" || s.turn?.id !== event.turnId) break;
-      const listener = other(s.turn.speaker);
+    case "interpreted": {
+      if (s.phase !== "interpreting" || s.turn?.id !== event.turnId) break;
+      const turnId = s.turn.id;
       s.phase = "speaking";
-      actions.push({ type: "speak", leg: listener, text: event.text, mark: mark(listener, "turn"), turnId: s.turn.id });
+      s.expect = event.expect ?? null;
+      if (event.finish) s.pendingEnd = "confirmed";
+      for (const output of event.outputs) {
+        if ("phrase" in output) say(output.leg, output.phrase);
+        else actions.push({ type: "speak", leg: output.leg, text: output.text, mark: mark(output.leg, "turn"), turnId, private: output.private === true });
+      }
+      if (s.playing.length === 0) return step(s, { type: "played", leg: "seller", mark: "" });
       break;
     }
 
-    case "translate_failed": {
-      if (s.phase !== "translating" || s.turn?.id !== event.turnId) break;
+    case "interpret_failed": {
+      if (s.phase !== "interpreting" || s.turn?.id !== event.turnId) break;
       s.phase = "speaking";
+      s.expect = s.turn.speaker;
       say(s.turn.speaker, "repeat");
       break;
     }
@@ -182,7 +204,9 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
     case "played": {
       s.playing = s.playing.filter((name) => name !== event.mark);
       if (s.playing.length > 0) break;
-      if (s.phase === "speaking" || s.phase === "buyer_opening") {
+      if (s.phase === "speaking" && s.pendingEnd === "confirmed") {
+        end("confirmed");
+      } else if (s.phase === "speaking" || s.phase === "buyer_opening") {
         s.phase = "listening";
         s.turn = null;
       } else if (s.phase === "ending") {

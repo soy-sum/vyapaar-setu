@@ -5,7 +5,7 @@
 
 import type { LanguageCode } from "@/lib/languages";
 
-export type PhraseKey = "callingBuyer" | "buyerJoined" | "buyerHello" | "filler" | "repeat" | "buyerNoAnswer" | "buyerBusy" | "lineDropped";
+export type PhraseKey = "callingBuyer" | "buyerJoined" | "buyerHello" | "filler" | "repeat" | "buyerNoAnswer" | "buyerBusy" | "lineDropped" | "goodbye";
 
 export interface PhraseNames {
   seller: string;
@@ -24,6 +24,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     buyerNoAnswer: "{buyer} जी ने कॉल नहीं उठाया। बाद में फिर कोशिश करेंगे। धन्यवाद।",
     buyerBusy: "{buyer} जी की लाइन व्यस्त है। बाद में फिर कोशिश करेंगे। धन्यवाद।",
     lineDropped: "{other} जी की लाइन कट गई। कॉल यहीं ख़त्म करते हैं। धन्यवाद।",
+    goodbye: "धन्यवाद। कोटेशन जल्द ही WhatsApp पर आ जाएगा। नमस्ते।",
   },
   "bn-IN": {
     callingBuyer: "নমস্কার {seller}। আমরা {buyer}-কে কল করছি, একটু লাইনে থাকুন।",
@@ -34,6 +35,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     buyerNoAnswer: "{buyer} ফোন ধরেননি। পরে আবার চেষ্টা করব। ধন্যবাদ।",
     buyerBusy: "{buyer}-এর লাইন ব্যস্ত। পরে আবার চেষ্টা করব। ধন্যবাদ।",
     lineDropped: "{other}-এর লাইন কেটে গেছে। কলটা এখানেই শেষ করছি। ধন্যবাদ।",
+    goodbye: "ধন্যবাদ। কোটেশন শিগগিরই WhatsApp-এ চলে আসবে। নমস্কার।",
   },
   "en-IN": {
     callingBuyer: "Hello {seller}. We are calling {buyer} now, please stay on the line.",
@@ -44,6 +46,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     buyerNoAnswer: "{buyer} did not answer. We will try again later. Thank you.",
     buyerBusy: "{buyer}'s line is busy. We will try again later. Thank you.",
     lineDropped: "{other}'s line has dropped. We will end the call here. Thank you.",
+    goodbye: "Thank you. The quotation will reach you on WhatsApp shortly. Goodbye.",
   },
   "mr-IN": {
     callingBuyer: "नमस्कार {seller} जी. आम्ही {buyer} जींना कॉल करत आहोत, कृपया लाइनवर थांबा.",
@@ -54,6 +57,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     buyerNoAnswer: "{buyer} जींनी कॉल उचलला नाही. नंतर पुन्हा प्रयत्न करू. धन्यवाद.",
     buyerBusy: "{buyer} जींची लाइन व्यस्त आहे. नंतर पुन्हा प्रयत्न करू. धन्यवाद.",
     lineDropped: "{other} जींची लाइन कट झाली. कॉल इथेच संपवत आहोत. धन्यवाद.",
+    goodbye: "धन्यवाद. कोटेशन लवकरच WhatsApp वर येईल. नमस्कार.",
   },
   "pa-IN": {
     callingBuyer: "ਸਤ ਸ੍ਰੀ ਅਕਾਲ {seller} ਜੀ। ਅਸੀਂ {buyer} ਜੀ ਨੂੰ ਕਾਲ ਕਰ ਰਹੇ ਹਾਂ, ਕਿਰਪਾ ਕਰਕੇ ਲਾਈਨ 'ਤੇ ਰਹੋ।",
@@ -64,6 +68,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     buyerNoAnswer: "{buyer} ਜੀ ਨੇ ਕਾਲ ਨਹੀਂ ਚੁੱਕੀ। ਬਾਅਦ ਵਿੱਚ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰਾਂਗੇ। ਧੰਨਵਾਦ।",
     buyerBusy: "{buyer} ਜੀ ਦੀ ਲਾਈਨ ਰੁੱਝੀ ਹੋਈ ਹੈ। ਬਾਅਦ ਵਿੱਚ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰਾਂਗੇ। ਧੰਨਵਾਦ।",
     lineDropped: "{other} ਜੀ ਦੀ ਲਾਈਨ ਕੱਟ ਗਈ। ਕਾਲ ਇੱਥੇ ਹੀ ਖ਼ਤਮ ਕਰਦੇ ਹਾਂ। ਧੰਨਵਾਦ।",
+    goodbye: "ਧੰਨਵਾਦ। ਕੋਟੇਸ਼ਨ ਜਲਦੀ ਹੀ WhatsApp 'ਤੇ ਆ ਜਾਵੇਗੀ। ਸਤ ਸ੍ਰੀ ਅਕਾਲ।",
   },
   "kn-IN": {
     callingBuyer: "ನಮಸ್ಕಾರ {seller} ಅವರೇ. ನಾವು {buyer} ಅವರಿಗೆ ಕರೆ ಮಾಡುತ್ತಿದ್ದೇವೆ, ದಯವಿಟ್ಟು ಲೈನ್‌ನಲ್ಲಿರಿ.",
@@ -74,6 +79,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     buyerNoAnswer: "{buyer} ಅವರು ಕರೆ ಸ್ವೀಕರಿಸಲಿಲ್ಲ. ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸುತ್ತೇವೆ. ಧನ್ಯವಾದಗಳು.",
     buyerBusy: "{buyer} ಅವರ ಲೈನ್ ಬ್ಯುಸಿ ಇದೆ. ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸುತ್ತೇವೆ. ಧನ್ಯವಾದಗಳು.",
     lineDropped: "{other} ಅವರ ಲೈನ್ ಕಡಿತಗೊಂಡಿದೆ. ಕರೆಯನ್ನು ಇಲ್ಲಿಗೆ ಮುಗಿಸುತ್ತಿದ್ದೇವೆ. ಧನ್ಯವಾದಗಳು.",
+    goodbye: "ಧನ್ಯವಾದಗಳು. ಕೊಟೇಶನ್ ಶೀಘ್ರದಲ್ಲೇ WhatsApp ನಲ್ಲಿ ಬರುತ್ತದೆ. ನಮಸ್ಕಾರ.",
   },
 };
 
@@ -85,6 +91,6 @@ export function phraseText(key: PhraseKey, language: LanguageCode, names: Phrase
 
 /** Which phrases each side can hear, so a session prepares only those. */
 export const PHRASES_FOR = {
-  seller: ["callingBuyer", "buyerJoined", "filler", "repeat", "buyerNoAnswer", "buyerBusy", "lineDropped"],
-  buyer: ["buyerHello", "filler", "repeat", "lineDropped"],
+  seller: ["callingBuyer", "buyerJoined", "filler", "repeat", "buyerNoAnswer", "buyerBusy", "lineDropped", "goodbye"],
+  buyer: ["buyerHello", "filler", "repeat", "lineDropped", "goodbye"],
 } as const satisfies Record<"seller" | "buyer", readonly PhraseKey[]>;

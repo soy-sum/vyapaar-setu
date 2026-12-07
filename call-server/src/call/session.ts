@@ -1,5 +1,5 @@
-// One deal call: two phone legs, their speech services, the shared record, and the
-// coordinator. It carries out the coordinator's actions and feeds the results back in.
+// One deal call: two phone legs, their speech services, the deal desk (engine + record),
+// and the coordinator. It carries out the coordinator's actions and feeds results back in.
 
 import type { LanguageCode } from "@/lib/languages";
 import { bufferToPcm, pcmToBuffer, samplesToMs, silence, tone } from "../audio.js";
@@ -11,7 +11,8 @@ import { TurnTimer, type TurnTiming } from "../timing.js";
 import { initialState, other, step, type Action, type CoordinatorEvent, type CoordinatorState, type EndReason } from "./coordinator.js";
 import { PHRASES_FOR, phraseText, type PhraseKey } from "./phrases.js";
 import type { Listener, Speech, Voice } from "./speech.js";
-import type { Translator } from "./translator.js";
+import { DealDesk, type Interpreter } from "./deal-desk.js";
+import type { Floors } from "@/lib/deal/types";
 
 export interface Person {
   name: string;
@@ -19,24 +20,15 @@ export interface Person {
   language: LanguageCode;
 }
 
-/** One line of the shared record: both sides may see it. */
-export interface SharedTurn {
-  seq: number;
-  speaker: Leg;
-  lang: LanguageCode;
-  original: string;
-  translated: string;
-  translatedLang: LanguageCode;
-  at: string;
-}
-
 export interface SessionDeps {
   phone: TelephonyAdapter;
   speech: Speech;
-  translator: Translator;
+  interpreter: Interpreter;
   log: Log;
-  /** Per try; a slow translation is tried once more, then the speaker is asked to repeat. */
-  translateTimeoutMs?: number;
+  /** The seller's own floor prices; the catalogue's are used for anything missing. Seller only. */
+  floors?: Floors;
+  /** Per try; a slow turn is tried once more, then the speaker is asked to repeat (SPEC 8: 5 s). */
+  interpretTimeoutMs?: number;
   /** If Exotel never confirms a mark, we carry on this long after the audio should have ended. */
   markGraceMs?: number;
 }
@@ -54,7 +46,7 @@ interface LegRuntime {
 
 export class CallSession {
   state: CoordinatorState = initialState();
-  readonly record: SharedTurn[] = [];
+  readonly desk: DealDesk;
   readonly timings: TurnTiming[] = [];
   readonly startedAt = new Date();
   endedAt: Date | null = null;
@@ -67,7 +59,9 @@ export class CallSession {
   private readonly timer = new TurnTimer();
   private onEnd: ((reason: EndReason) => void)[] = [];
 
-  constructor(readonly id: string, readonly seller: Person, readonly buyer: Person, private readonly deps: SessionDeps) {}
+  constructor(readonly id: string, readonly seller: Person, readonly buyer: Person, private readonly deps: SessionDeps) {
+    this.desk = new DealDesk({ seller: seller.language, buyer: buyer.language }, deps.interpreter, deps.floors);
+  }
 
   person(leg: Leg): Person {
     return leg === "seller" ? this.seller : this.buyer;
@@ -121,6 +115,11 @@ export class CallSession {
 
   // ---- The loop ------------------------------------------------------------------------
 
+  /** A keypad press on a leg: 1 = yes, 2 = no. */
+  dtmf(leg: Leg, digit: string): void {
+    if (digit === "1" || digit === "2") this.dispatch({ type: "transcript", leg, text: "", digit });
+  }
+
   dispatch(event: CoordinatorEvent): void {
     const before = this.state.phase;
     const { state, actions } = step(this.state, event);
@@ -151,6 +150,12 @@ export class CallSession {
         }, action.mark);
         break;
       case "speak":
+        // The last guard: nothing private is ever spoken on the buyer's call.
+        if (action.private && action.leg !== "seller") {
+          log.warn("blocked a private line for the buyer", { session: this.id });
+          this.confirmMarkSoon(action.leg, action.mark);
+          break;
+        }
         this.play(action.leg, async () => {
           let first = true;
           let bytes = 0;
@@ -167,8 +172,8 @@ export class CallSession {
           return samplesToMs(bytes / 2);
         }, action.mark);
         break;
-      case "translate":
-        void this.translate(action.turn.id, action.turn.speaker, action.turn.text);
+      case "interpret":
+        void this.interpret(action.turn.id, action.turn.speaker, action.turn.text, action.turn.digit);
         break;
       case "hangup":
         void phone.hangup({ sessionId: this.id, leg: action.leg });
@@ -180,7 +185,7 @@ export class CallSession {
         this.marks.clear();
         this.closeLeg("seller");
         this.closeLeg("buyer");
-        log.info("deal call ended", { session: this.id, reason: action.reason, turns: this.record.length });
+        log.info("deal call ended", { session: this.id, reason: action.reason, turns: this.desk.record.length, deal: this.desk.deal.phase });
         if (this.timings.length > 0) log.info("timing summary", { session: this.id, ...TurnTimer.summary(this.timings) });
         for (const cb of this.onEnd) cb(action.reason);
         break;
@@ -215,6 +220,10 @@ export class CallSession {
     });
   }
 
+  private confirmMarkSoon(leg: Leg, name: string): void {
+    this.marks.set(name, { leg, timer: setTimeout(() => this.confirmMark(leg, name), 0) });
+  }
+
   private confirmMark(leg: Leg, name: string): void {
     const pending = this.marks.get(name);
     if (!pending) return;
@@ -223,27 +232,40 @@ export class CallSession {
     this.dispatch({ type: "played", leg, mark: name });
   }
 
-  private async translate(turnId: number, speaker: Leg, text: string): Promise<void> {
-    const from = this.person(speaker).language;
-    const to = this.person(other(speaker)).language;
-    this.timer.start(this.legs[speaker].lastVoiceAt || Date.now());
-    this.timer.mark("transcript");
-    this.deps.log.info("turn heard", { session: this.id, turn: turnId, speaker, text });
-    const timeout = this.deps.translateTimeoutMs ?? 5000;
+  private async interpret(turnId: number, speaker: Leg, text: string, digit?: string): Promise<void> {
+    if (!digit) {
+      this.timer.start(this.legs[speaker].lastVoiceAt || Date.now());
+      this.timer.mark("transcript");
+    }
+    this.deps.log.info("turn heard", { session: this.id, turn: turnId, speaker, text, digit });
+    const timeout = this.deps.interpretTimeoutMs ?? 5000;
     for (let attempt = 1; attempt <= 2; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error("TIMEOUT")), timeout);
       try {
-        const translated = await this.deps.translator.translate({ text, from, to, signal: AbortSignal.timeout(timeout) });
+        const result = await Promise.race([
+          this.desk.handle(speaker, text, digit, controller.signal),
+          new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason))),
+        ]);
+        clearTimeout(timer);
         this.timer.mark("translation");
-        this.record.push({ seq: this.record.length + 1, speaker, lang: from, original: text, translated, translatedLang: to, at: new Date().toISOString() });
-        this.deps.log.info("turn translated", { session: this.id, turn: turnId, translated });
-        this.dispatch({ type: "translated", turnId, text: translated });
+        this.deps.log.info("turn result", {
+          session: this.id,
+          turn: turnId,
+          deal: this.desk.deal.phase,
+          // Private lines are logged by kind only.
+          outputs: result.outputs.map((o) => (o.private ? `${o.leg}: [private]` : `${o.leg}: ${"text" in o ? o.text : o.phrase}`)),
+        });
+        this.dispatch({ type: "interpreted", turnId, ...result });
+        if (!result.outputs.some((o) => "text" in o && o.leg === other(speaker))) this.timer.finish();
         return;
       } catch (error) {
-        this.deps.log.warn("translation failed", { session: this.id, turn: turnId, attempt, error: String((error as Error).message ?? error) });
+        clearTimeout(timer);
+        this.deps.log.warn("interpretation failed", { session: this.id, turn: turnId, attempt, error: String((error as Error).message ?? error) });
       }
     }
     this.timer.finish();
-    this.dispatch({ type: "translate_failed", turnId });
+    this.dispatch({ type: "interpret_failed", turnId });
   }
 
   private finishTiming(): void {
@@ -272,7 +294,7 @@ export class CallSession {
     runtime.voice = undefined;
   }
 
-  /** For the app and for debugging: everything here is shared, nothing is seller-only yet. */
+  /** For the app. `turns` is the shared record; `sellerNotes` must only ever be shown to the seller. */
   summary() {
     return {
       id: this.id,
@@ -280,7 +302,9 @@ export class CallSession {
       endReason: this.state.endReason,
       seller: { name: this.seller.name, language: this.seller.language },
       buyer: { name: this.buyer.name, language: this.buyer.language },
-      turns: this.record,
+      turns: this.desk.sharedRecord(),
+      sellerNotes: this.desk.record.filter((entry) => entry.visibility === "seller_only"),
+      deal: this.desk.finalTerms(),
       startedAt: this.startedAt.toISOString(),
       endedAt: this.endedAt?.toISOString() ?? null,
     };

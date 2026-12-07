@@ -43,12 +43,12 @@ describe("coordinator", () => {
   it("relays one speaker at a time: chime and filler to the speaker, translation to the listener", () => {
     let { state } = connected();
     let r = run([{ type: "transcript", leg: "seller", text: "पचास बॉक्स चाहिए?" }], state);
-    expect(r.state.phase).toBe("translating");
-    expect(kinds(r.actions)).toEqual(["chime:seller", "say:seller:filler", "translate"]);
+    expect(r.state.phase).toBe("interpreting");
+    expect(kinds(r.actions)).toEqual(["chime:seller", "say:seller:filler", "interpret"]);
     const turnId = r.state.turn!.id;
 
     // The buyer talking over her is ignored until the turn has played.
-    r = run([{ type: "transcript", leg: "buyer", text: "হ্যালো" }, { type: "translated", turnId, text: "৫০ বাক্স লাগবে?" }], r.state);
+    r = run([{ type: "transcript", leg: "buyer", text: "হ্যালো" }, { type: "interpreted", turnId, outputs: [{ leg: "buyer", text: "৫০ বাক্স লাগবে?" }] }], r.state);
     expect(kinds(r.actions)).toEqual(["speak:buyer"]);
     expect(r.actions[0]).toMatchObject({ text: "৫০ বাক্স লাগবে?" });
     expect(r.state.phase).toBe("speaking");
@@ -64,7 +64,7 @@ describe("coordinator", () => {
     const { state } = connected();
     let r = run([{ type: "transcript", leg: "seller", text: "नमस्ते" }], state);
     const filler = r.state.playing[0];
-    r = run([{ type: "translated", turnId: r.state.turn!.id, text: "নমস্কার" }], r.state);
+    r = run([{ type: "interpreted", turnId: r.state.turn!.id, outputs: [{ leg: "buyer", text: "নমস্কার" }] }], r.state);
     const turn = r.state.playing.find((m) => m !== filler)!;
     r = run([{ type: "played", leg: "buyer", mark: turn }], r.state);
     expect(r.state.phase).toBe("speaking");
@@ -72,17 +72,56 @@ describe("coordinator", () => {
     expect(r.state.phase).toBe("listening");
   });
 
-  it("ignores empty transcripts and stale translations", () => {
+  it("ignores empty transcripts and stale results", () => {
     const { state } = connected();
     expect(run([{ type: "transcript", leg: "seller", text: "  " }], state).state.phase).toBe("listening");
-    const r = run([{ type: "transcript", leg: "seller", text: "हाँ" }, { type: "translated", turnId: 999, text: "x" }], state);
-    expect(r.state.phase).toBe("translating");
+    const r = run([{ type: "transcript", leg: "seller", text: "हाँ" }, { type: "interpreted", turnId: 999, outputs: [] }], state);
+    expect(r.state.phase).toBe("interpreting");
   });
 
-  it("asks the speaker to repeat when translation fails, and the listener hears nothing", () => {
+  it("after a question, only the person asked may take the next turn", () => {
+    const { state } = connected();
+    let r = run([{ type: "transcript", leg: "seller", text: "1480" }], state);
+    r = run([{ type: "interpreted", turnId: r.state.turn!.id, outputs: [{ leg: "seller", text: "₹1480 — प्रति बॉक्स या प्रति किलो?" }], expect: "seller" }], r.state);
+    r = playAll(r.state);
+    expect(r.state).toMatchObject({ phase: "listening", expect: "seller" });
+    expect(run([{ type: "transcript", leg: "buyer", text: "হ্যালো" }], r.state).state.phase).toBe("listening");
+    expect(run([{ type: "transcript", leg: "seller", text: "प्रति बॉक्स" }], r.state).state.phase).toBe("interpreting");
+  });
+
+  it("a turn that says nothing to anyone returns to listening once the filler has played", () => {
+    const { state } = connected();
+    let r = run([{ type: "transcript", leg: "seller", text: "अम्म" }], state);
+    r = run([{ type: "interpreted", turnId: r.state.turn!.id, outputs: [] }], r.state);
+    expect(r.state.phase).toBe("speaking");
+    expect(playAll(r.state).state.phase).toBe("listening");
+  });
+
+  it("a key press needs no chime or filler", () => {
+    const { state } = connected();
+    const r = run([{ type: "transcript", leg: "buyer", text: "", digit: "1" }], state);
+    expect(kinds(r.actions)).toEqual(["interpret"]);
+    expect(r.state.turn).toMatchObject({ speaker: "buyer", digit: "1" });
+  });
+
+  it("marks private lines, and ends as confirmed after the goodbyes", () => {
+    const { state } = connected();
+    let r = run([{ type: "transcript", leg: "buyer", text: "হ্যাঁ" }], state);
+    r = run([{ type: "interpreted", turnId: r.state.turn!.id, finish: true, outputs: [
+      { leg: "seller", text: "नोट", private: true },
+      { leg: "seller", phrase: "goodbye" },
+      { leg: "buyer", phrase: "goodbye" },
+    ] }], r.state);
+    expect(r.actions[0]).toMatchObject({ type: "speak", leg: "seller", private: true });
+    r = playAll(r.state);
+    expect(r.state).toMatchObject({ phase: "ended", endReason: "confirmed" });
+    expect(kinds(r.actions)).toEqual(["hangup:seller", "hangup:buyer", "ended"]);
+  });
+
+  it("asks the speaker to repeat when interpretation fails, and the listener hears nothing", () => {
     const { state } = connected();
     let r = run([{ type: "transcript", leg: "buyer", text: "..." }], state);
-    r = run([{ type: "translate_failed", turnId: r.state.turn!.id }], r.state);
+    r = run([{ type: "interpret_failed", turnId: r.state.turn!.id }], r.state);
     expect(kinds(r.actions)).toEqual(["say:buyer:repeat"]);
     expect(playAll(r.state).state.phase).toBe("listening");
   });
@@ -112,8 +151,8 @@ describe("coordinator", () => {
     const { state } = connected();
     let r = run([{ type: "transcript", leg: "seller", text: "हाँ" }, { type: "leg", leg: "buyer", event: "ended" }], state);
     expect(kinds(r.actions).slice(-1)).toEqual(["say:seller:lineDropped"]);
-    // A translation finishing late is not spoken to anyone.
-    r = run([{ type: "translated", turnId: 1, text: "x" }], r.state);
+    // A result finishing late is not spoken to anyone.
+    r = run([{ type: "interpreted", turnId: 1, outputs: [{ leg: "seller", text: "x" }] }], r.state);
     expect(r.actions).toEqual([]);
     r = playAll(r.state);
     expect(r.state).toMatchObject({ phase: "ended", endReason: "buyer_hung_up" });

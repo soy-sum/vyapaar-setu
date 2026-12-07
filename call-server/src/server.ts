@@ -13,7 +13,8 @@ import { WebSocketServer } from "ws";
 import { isLanguageCode } from "@/lib/languages";
 import { CallSession, type Person } from "./call/session.js";
 import { SarvamSpeech, type Speech } from "./call/speech.js";
-import { GeminiTranslator, type Translator } from "./call/translator.js";
+import { LlmProvider } from "@/lib/providers/llm";
+import type { Interpreter } from "./call/deal-desk.js";
 import { EXOTEL_KEYS, KeyNotSetError, maskPhone, missing, requireSettings, SARVAM_KEYS, setting } from "./config.js";
 import { ExotelAdapter, ExotelError } from "./exotel/adapter.js";
 import type { Log } from "./log.js";
@@ -80,7 +81,7 @@ export function parseFields(body: string, contentType = ""): Record<string, stri
 export interface ServerOptions {
   /** Stand-ins for tests; by default they are built from the environment when a call starts. */
   speech?: Speech;
-  translator?: Translator;
+  interpreter?: Interpreter;
 }
 
 const PHONE = /^\+?\d{10,13}$/;
@@ -112,7 +113,10 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
     if (session) session.mark(ref.leg, name);
     else modes.get(refKey(ref))?.mark(name);
   });
-  phone.onDtmf((ref, digit) => log.info("dtmf", { leg: refKey(ref), digit }));
+  phone.onDtmf((ref, digit) => {
+    log.info("dtmf", { leg: refKey(ref), digit });
+    sessions.get(ref.sessionId)?.dtmf(ref.leg, digit);
+  });
   phone.onLegEvent((ref, event) => {
     const session = sessions.get(ref.sessionId);
     if (session) return session.legEvent(ref.leg, event);
@@ -179,11 +183,12 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         const buyer = readPerson(body.buyer, "bn-IN");
         if (!seller || !buyer) return json(res, 400, { error: "BAD_PARTIES", hint: "seller and buyer each need name, phone and a language code such as hi-IN" });
         requireSettings(EXOTEL_KEYS, env);
-        const keys = requireSettings([...(options.speech ? [] : SARVAM_KEYS), ...(options.translator ? [] : ["GEMINI_API_KEY"])], env);
+        const keys = requireSettings([...(options.speech ? [] : SARVAM_KEYS), ...(options.interpreter ? [] : ["GEMINI_API_KEY"])], env);
         speech ??= new SarvamSpeech(keys.SARVAM_API_KEY, log);
-        const translator = options.translator ?? new GeminiTranslator(keys.GEMINI_API_KEY, setting("GEMINI_MODEL", env) ?? undefined);
+        // The prototype's interpreter: translation plus deal terms, checked against the transcript.
+        const interpreter = options.interpreter ?? new LlmProvider({ provider: "gemini", apiKey: keys.GEMINI_API_KEY, model: setting("GEMINI_MODEL", env) ?? "gemini-3.5-flash-lite" });
         const id = randomUUID().slice(0, 8);
-        const session = new CallSession(id, seller, buyer, { phone, speech, translator, log });
+        const session = new CallSession(id, seller, buyer, { phone, speech, interpreter, log });
         sessions.set(id, session);
         // Kept for an hour after it ends so its record can still be read.
         session.whenEnded(() => setTimeout(() => sessions.delete(id), 3_600_000).unref());

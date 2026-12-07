@@ -1,0 +1,252 @@
+// The trust layer for a phone call: every turn goes through the prototype's deterministic
+// deal engine, and what each person hears comes from the engine's actions and the
+// prototype's templates (lib/deal/lines.ts, lib/i18n/setu-lines.ts). The LLM only
+// understands the turn; it never decides a number, a unit or what happens next.
+//
+// Seller-only lines (floor nudges) are marked private and may only go to the seller's leg.
+
+import { dealContext } from "@/lib/deal/context";
+import { createDeal, processTurn, requestClose } from "@/lib/deal/engine";
+import { renderAction, renderTerm, renderValue } from "@/lib/deal/lines";
+import { hasNumbers } from "@/lib/deal/offers";
+import { computeTotals } from "@/lib/deal/pricing";
+import { missingFields } from "@/lib/deal/state";
+import type { Action as DealAction, DealState, Extraction, Floors, Turn as DealTurn } from "@/lib/deal/types";
+import { fill, SETU_LINES } from "@/lib/i18n/setu-lines";
+import type { LanguageCode } from "@/lib/languages";
+import type { ExtractInput } from "@/lib/providers/types";
+import type { Leg } from "../telephony.js";
+import { other, type Output } from "./coordinator.js";
+
+export interface Interpreter {
+  extract(input: ExtractInput): Promise<Extraction>;
+}
+
+// ---- Yes and no, without asking the LLM ------------------------------------------------
+
+const YES = ["हाँ", "हां", "हा", "हाँजी", "जी", "ठीक", "सही", "पक्का", "पक्की", "होय", "हो", "हय", "बरोबर", "হ্যাঁ", "হাঁ", "হ্যা", "ঠিক", "আছে", "পাকা", "ਹਾਂ", "ਹਾਂਜੀ", "ਜੀ", "ਠੀਕ", "ਪੱਕਾ", "ಹೌದು", "ಸರಿ", "ಓಕೆ", "yes", "yeah", "haan", "han", "ha", "ji", "ok", "okay", "okey", "sure", "correct", "right", "done", "pakka", "theek", "thik", "hai", "है", "हैं", "ঠিকই", "बिल्कुल", "একদম", "confirm", "confirmed"];
+const NO = ["नहीं", "नही", "ना", "न", "नाही", "नको", "না", "নাহ", "নয়", "ਨਹੀਂ", "ਨਾ", "ಇಲ್ಲ", "ಬೇಡ", "no", "nahi", "nahin", "nope", "na", "not"];
+const YES_SET = new Set(YES.map((w) => w.toLowerCase()));
+const NO_SET = new Set(NO.map((w) => w.toLowerCase()));
+
+/** "yes" or "no" for a short answer made only of such words; null for anything else. */
+export function yesNo(text: string): "yes" | "no" | null {
+  const words = text.toLowerCase().normalize("NFC").split(/[\s,.!?।॥'"-]+/u).filter(Boolean);
+  if (words.length === 0 || words.length > 4) return null;
+  const yes = words.some((w) => YES_SET.has(w));
+  const no = words.some((w) => NO_SET.has(w));
+  if (yes === no) return null;
+  // Every word must be part of the answer, so "हाँ, 45 दिन" still goes to the interpreter.
+  return words.every((w) => YES_SET.has(w) || NO_SET.has(w)) ? (yes ? "yes" : "no") : null;
+}
+
+export const digitAnswer = (digit: string | undefined) => (digit === "1" ? "yes" : digit === "2" ? "no" : null);
+
+const SAID_YES: Record<LanguageCode, string> = { "hi-IN": "हाँ।", "bn-IN": "হ্যাঁ।", "en-IN": "Yes.", "mr-IN": "होय.", "pa-IN": "ਹਾਂ।", "kn-IN": "ಹೌದು." };
+const SAID_NO: Record<LanguageCode, string> = { "hi-IN": "नहीं।", "bn-IN": "না।", "en-IN": "No.", "mr-IN": "नाही.", "pa-IN": "ਨਹੀਂ।", "kn-IN": "ಇಲ್ಲ." };
+
+/** A yes or no as an extraction, translated from fixed words, not by the LLM. */
+export function answerExtraction(answer: "yes" | "no", transcript: string, listener: LanguageCode): Extraction {
+  return {
+    transcript_clean: transcript,
+    translation: (answer === "yes" ? SAID_YES : SAID_NO)[listener],
+    translation_english: answer === "yes" ? "Yes." : "No.",
+    intent: answer === "yes" ? "confirm_yes" : "confirm_no",
+    items: [],
+    terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null },
+    llm_confidence: 1,
+    notes: "",
+    numbers: "checked",
+  };
+}
+
+// ---- Number check ----------------------------------------------------------------------
+
+/** Below this confidence, a turn with figures is read back to its speaker before anyone else hears it. */
+export const NUMBER_CHECK_BELOW = Number(process.env.NUMBER_CHECK_BELOW) || 0.85;
+
+export function needsNumberCheck(extraction: Extraction): boolean {
+  return hasNumbers(extraction) && extraction.llm_confidence < NUMBER_CHECK_BELOW;
+}
+
+const CHECK_QUESTION: Record<LanguageCode, string> = {
+  "hi-IN": "{numbers}। क्या यह सही है? हाँ या ना बोलिए, या 1 या 2 दबाइए।",
+  "bn-IN": "{numbers}। এটা কি ঠিক? হ্যাঁ বা না বলুন, অথবা 1 বা 2 টিপুন।",
+  "en-IN": "{numbers}. Is that right? Say yes or no, or press 1 or 2.",
+  "mr-IN": "{numbers}. हे बरोबर आहे का? होय किंवा नाही म्हणा, किंवा 1 किंवा 2 दाबा.",
+  "pa-IN": "{numbers}। ਕੀ ਇਹ ਠੀਕ ਹੈ? ਹਾਂ ਜਾਂ ਨਾ ਬੋਲੋ, ਜਾਂ 1 ਜਾਂ 2 ਦਬਾਓ।",
+  "kn-IN": "{numbers}. ಇದು ಸರಿಯೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಎನ್ನಿ, ಅಥವಾ 1 ಅಥವಾ 2 ಒತ್ತಿ.",
+};
+
+/** The figures understood from a turn, in the speaker's language, from templates. */
+export function understoodNumbers({ items, terms }: Extraction, language: LanguageCode): string {
+  const parts = [
+    ...items.flatMap((item) => {
+      const numbers = [
+        item.quantity === null ? null : renderValue({ lineId: "", field: "quantity" }, { amount: item.quantity, unit: item.quantity_unit }, language),
+        item.price === null ? null : renderValue({ lineId: "", field: "price" }, { amount: item.price, unit: item.price_unit }, language),
+      ].filter((part): part is string => part !== null);
+      if (numbers.length === 0) return [];
+      const label = [item.product_code, item.size_mm && `${item.size_mm} mm`].filter(Boolean).join(" ");
+      return [[label, ...numbers].filter(Boolean).join(", ")];
+    }),
+    ...(terms.credit_days === null ? [] : [renderTerm("creditDays", terms.credit_days, language)]),
+    ...(terms.delivery_days === null ? [] : [renderTerm("deliveryDays", terms.delivery_days, language)]),
+  ];
+  return parts.join("; ");
+}
+
+export const numberCheckText = (extraction: Extraction, language: LanguageCode) =>
+  fill(CHECK_QUESTION[language], { numbers: understoodNumbers(extraction, language) });
+
+// ---- Engine actions → what each leg hears ---------------------------------------------
+
+/** Text written for a screen, made easier to hear: "(E6013 2.5 mm)" → ", E6013 2.5 mm". */
+export function forSpeech(text: string): string {
+  return text.replace(/\s*\(([^)]*)\)/g, ", $1").replace(/\s+/g, " ").trim();
+}
+
+export function outputsFor(deal: DealState, actions: DealAction[], languages: Record<Leg, LanguageCode>): Output[] {
+  const shared: Output[] = [];
+  const privateNotes: Output[] = [];
+  for (const action of actions) {
+    const leg = action.to;
+    const isPrivate = "silent" in action;
+    // The floor and the seller's own notes are never spoken to the buyer.
+    if (isPrivate && leg !== "seller") continue;
+    const text =
+      action.type === "didnt_catch"
+        ? SETU_LINES[languages[leg]].didntCatch // "hold the phone closer" makes no sense on a call
+        : forSpeech(renderAction(deal, action, languages[leg]));
+    if (!text) continue;
+    (isPrivate ? privateNotes : shared).push({ leg, text, ...(isPrivate ? { private: true } : {}) });
+  }
+  // A private note follows what the seller hears in the open, so it is heard in context.
+  return [...shared, ...privateNotes];
+}
+
+// ---- The desk ----------------------------------------------------------------------------
+
+export interface RecordEntry {
+  seq: number;
+  speaker: Leg | "agent1" | "agent2";
+  visibility: "shared" | "seller_only";
+  lang: LanguageCode;
+  original: string;
+  /** What the other side heard, in their language; null if they heard nothing (held or asked again). */
+  translated: string | null;
+  translatedLang: LanguageCode | null;
+  at: string;
+}
+
+export interface TurnResult {
+  outputs: Output[];
+  expect: Leg | null;
+  finish: boolean;
+}
+
+export class DealDesk {
+  deal: DealState;
+  readonly record: RecordEntry[] = [];
+  /** A turn whose figures its speaker must confirm before the engine sees it. */
+  private check: { party: Leg; extraction: Extraction } | null = null;
+  /** The last question Setu put to each side, so a bare answer is understood. */
+  private lastQuestion: Record<Leg, DealAction | null> = { seller: null, buyer: null };
+  private turnNo = 0;
+
+  constructor(private readonly languages: Record<Leg, LanguageCode>, private readonly interpreter: Interpreter, floors?: Floors) {
+    this.deal = { ...createDeal(), ...(floors ? { floors } : {}) };
+  }
+
+  /** Handles one turn. Throws if the interpreter fails, so the caller can retry or ask again. */
+  async handle(speaker: Leg, text: string, digit?: string, signal?: AbortSignal): Promise<TurnResult> {
+    const listener = other(speaker);
+    const answer = digitAnswer(digit) ?? (text ? yesNo(text) : null);
+
+    if (this.check?.party === speaker && answer) {
+      const { extraction } = this.check;
+      this.check = null;
+      if (answer === "no") {
+        this.note(speaker, text || digit!, null, null);
+        return { outputs: [{ leg: speaker, phrase: "repeat" }], expect: speaker, finish: false };
+      }
+      return this.apply(speaker, extraction);
+    }
+    // Anything other than a yes or no replaces the turn that was being checked.
+    if (this.check?.party === speaker) this.check = null;
+
+    // A bare yes or no (or 1 / 2) answers the read-back without the interpreter.
+    if (answer && this.deal.phase === "awaiting_confirmation") {
+      return this.apply(speaker, answerExtraction(answer, text || digit!, this.languages[listener]));
+    }
+    if (!text) return { outputs: [], expect: null, finish: false };
+
+    const extraction = await this.interpreter.extract({
+      text,
+      party: speaker,
+      from: this.languages[speaker],
+      to: this.languages[listener],
+      context: dealContext(this.deal, speaker, this.lastQuestion[speaker]),
+    });
+    signal?.throwIfAborted();
+    if (needsNumberCheck(extraction)) {
+      this.check = { party: speaker, extraction };
+      this.note(speaker, text, null, null);
+      return { outputs: [{ leg: speaker, text: numberCheckText(extraction, this.languages[speaker]) }], expect: speaker, finish: false };
+    }
+    return this.apply(speaker, extraction);
+  }
+
+  private apply(speaker: Leg, extraction: Extraction): TurnResult {
+    const turn: DealTurn = { id: `t${++this.turnNo}`, party: speaker, at: Date.now(), extraction };
+    let { state, actions } = processTurn(this.deal, turn);
+    // "Agreed" with every term settled: no need to also say "close the deal".
+    if (state.phase === "negotiating" && extraction.intent === "accept" && state.pending.length === 0 && missingFields(state).length === 0) {
+      const closing = requestClose(state, speaker);
+      state = closing.state;
+      actions = [...actions, ...closing.actions];
+    }
+    this.deal = state;
+    const outputs = outputsFor(state, actions, this.languages);
+    for (const leg of ["seller", "buyer"] as Leg[]) {
+      const question = actions.filter((a) => a.to === leg && (a.type.startsWith("ask_") || a.type === "read_back")).at(-1);
+      if (question) this.lastQuestion[leg] = question;
+      else if (leg === speaker) this.lastQuestion[leg] = null;
+    }
+
+    const heard = outputs.filter((o) => o.leg === other(speaker) && "text" in o && !o.private).map((o) => ("text" in o ? o.text : ""));
+    this.note(speaker, extraction.transcript_clean || "", heard.length ? heard.join(" ") : null, heard.length ? this.languages[other(speaker)] : null);
+    for (const o of outputs) if (o.private && "text" in o) this.noteSeller(o.text);
+
+    const confirmed = actions.some((a) => a.type === "deal_confirmed");
+    if (confirmed) outputs.push({ leg: "seller", phrase: "goodbye" }, { leg: "buyer", phrase: "goodbye" });
+    // After a question to one side, only that side may answer. The read-back goes to both.
+    const asked = actions.filter((a) => a.type.startsWith("ask_")).map((a) => a.to);
+    const expect = state.phase === "awaiting_confirmation" ? null : asked.length === 1 ? asked[0] : null;
+    return { outputs, expect, finish: confirmed };
+  }
+
+  private note(speaker: Leg, original: string, translated: string | null, translatedLang: LanguageCode | null) {
+    this.record.push({ seq: this.record.length + 1, speaker, visibility: "shared", lang: this.languages[speaker], original, translated, translatedLang, at: new Date().toISOString() });
+  }
+
+  private noteSeller(text: string) {
+    this.record.push({ seq: this.record.length + 1, speaker: "agent1", visibility: "seller_only", lang: this.languages.seller, original: text, translated: null, translatedLang: null, at: new Date().toISOString() });
+  }
+
+  /** Only the shared part: what the buyer may see. */
+  sharedRecord(): RecordEntry[] {
+    return this.record.filter((entry) => entry.visibility === "shared");
+  }
+
+  /** Final terms for the app and the quotation, built from the card only (no floors). */
+  finalTerms() {
+    const { lines, terms, phase } = this.deal;
+    return {
+      phase,
+      lines: lines.map((line) => ({ product: line.product, sizeMm: line.sizeMm, quantity: line.quantity.value, price: line.price.value })),
+      terms: { creditDays: terms.creditDays.value, freightPaidBy: terms.freightPaidBy.value, deliveryDays: terms.deliveryDays.value, gst: terms.gst.value },
+      totals: computeTotals(this.deal),
+    };
+  }
+}

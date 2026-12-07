@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
+import type { Extraction, ExtractedItem } from "@/lib/deal/types";
+import type { ExtractInput } from "@/lib/providers/types";
 import { base64ToPcm } from "../audio.js";
 import { silentLog } from "../log.js";
-import type { Leg, LegEvent, LegRef, TelephonyAdapter } from "../telephony.js";
+import type { Leg, LegRef, TelephonyAdapter } from "../telephony.js";
+import { outputsFor, yesNo, type Interpreter } from "./deal-desk.js";
 import { CallSession, type Person } from "./session.js";
 import type { Listener, Speech, Voice } from "./speech.js";
-import type { Translator } from "./translator.js";
 
 const SELLER: Person = { name: "Soumya", phone: "+919800000001", language: "hi-IN" };
 const BUYER: Person = { name: "Abhinav", phone: "+919800000002", language: "bn-IN" };
 
-/** A phone network that answers marks at once and records what each leg heard. */
+/** A phone network that answers marks at once and records what each leg was sent. */
 class FakePhone implements TelephonyAdapter {
   session!: CallSession;
   dialled: Leg[] = [];
   hungUp: Leg[] = [];
-  heard: Record<Leg, string[]> = { seller: [], buyer: [] };
-  samples: Record<Leg, number> = { seller: 0, buyer: 0 };
+  marks: Record<Leg, string[]> = { seller: [], buyer: [] };
   autoMark = true;
   async dial(_to: string, leg: Leg) {
     this.dialled.push(leg);
@@ -25,11 +26,9 @@ class FakePhone implements TelephonyAdapter {
   onDtmf() {}
   onLegEvent() {}
   onMark() {}
-  sendAudio(ref: LegRef, pcm: Int16Array) {
-    this.samples[ref.leg] += pcm.length;
-  }
+  sendAudio() {}
   sendMark(ref: LegRef, name: string) {
-    this.heard[ref.leg].push(name);
+    this.marks[ref.leg].push(name);
     if (this.autoMark) queueMicrotask(() => this.session.mark(ref.leg, name));
   }
   clear() {}
@@ -38,121 +37,241 @@ class FakePhone implements TelephonyAdapter {
   }
 }
 
-/** Speech that "says" text by encoding it, so tests can read what each leg was sent. */
+/** Records every word each leg is sent: live text and fixed phrases alike. */
 class FakeSpeech implements Speech {
   listeners: Record<string, { onFinal: (t: string) => void; sent: Buffer[] }> = {};
-  spoken: Record<Leg, string[]> = { seller: [], buyer: [] };
-  phrases: string[] = [];
+  heard: Record<Leg, string[]> = { seller: [], buyer: [] };
+  private phraseLeg = new Map<string, Leg>();
   listen(language: string, events: { onFinal: (t: string) => void }): Listener {
     const entry = { onFinal: events.onFinal, sent: [] as Buffer[] };
     this.listeners[language] = entry;
     return { send: (b) => entry.sent.push(b), close: () => {} };
   }
   voice(language: string): Voice {
+    const leg: Leg = language === SELLER.language ? "seller" : "buyer";
     return {
       speak: async (text, onAudio) => {
-        this.spoken[language === "hi-IN" ? "seller" : "buyer"].push(text);
+        this.heard[leg].push(text);
         onAudio(Buffer.alloc(640, 1));
       },
       close: () => {},
     };
   }
-  async phrase(text: string) {
-    this.phrases.push(text);
+  async phrase(text: string, language: string) {
+    this.heard[language === SELLER.language ? "seller" : "buyer"].push(text);
     return Buffer.alloc(320, 2);
   }
 }
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+const item = (over: Partial<ExtractedItem>): ExtractedItem => ({
+  product_code: null, size_mm: null, quantity: null, quantity_unit: null, price: null, price_unit: null, raw_number_text: "", ...over,
+});
+function extraction(over: Partial<Extraction>): Extraction {
+  return {
+    transcript_clean: "", translation: "", translation_english: "", intent: "offer", items: [],
+    terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null },
+    llm_confidence: 0.95, notes: "", numbers: "checked", ...over,
+  };
+}
 
-function setup(translator: Translator = { translate: async ({ text, to }) => `[${to}] ${text}` }) {
+/** Stands in for the LLM: each line of the script has a fixed understanding. */
+class ScriptedInterpreter implements Interpreter {
+  calls: ExtractInput[] = [];
+  constructor(private readonly script: Record<string, Partial<Extraction>>) {}
+  async extract(input: ExtractInput) {
+    this.calls.push(input);
+    const known = this.script[input.text];
+    if (!known) throw new Error(`not in script: ${input.text}`);
+    return extraction({ transcript_clean: input.text, translation: `[${input.to}] ${input.text}`, ...known });
+  }
+}
+
+// The finale's demo deal: E6013 2.5 mm, 50 boxes at ₹1,480 per box. The catalogue floor is ₹1,420.
+const DEAL: Record<string, Partial<Extraction>> = {
+  "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।": { intent: "request", items: [item({ product_code: "E6013", size_mm: 2.5, quantity: 50, quantity_unit: "box" })] },
+  "रेट चौदह सौ अस्सी।": { intent: "offer", items: [item({ price: 1480 })] },
+  "प्रति बॉक्स।": { intent: "clarification_answer", items: [item({ price_unit: "per_box" })] },
+  "চোদ্দশো টাকা বাক্স, তিরিশ দিনের ক্রেডিট।": { intent: "counter_offer", items: [item({ price: 1400, price_unit: "per_box" })], terms: { credit_days: 30, freight_paid_by: null, delivery_days: null, gst: null } },
+  "चौदह सौ अस्सी फाइनल। भाड़ा आपका, डिलीवरी सात दिन में।": { intent: "counter_offer", items: [item({ price: 1480, price_unit: "per_box" })], terms: { credit_days: null, freight_paid_by: "buyer", delivery_days: 7, gst: null } },
+  "ঠিক আছে, ডিল ফাইনাল করুন।": { intent: "close" },
+};
+
+const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function setup(script: Record<string, Partial<Extraction>> = DEAL, interpreter?: Interpreter) {
   const phone = new FakePhone();
   const speech = new FakeSpeech();
-  const session = new CallSession("s1", SELLER, BUYER, { phone, speech, translator, log: silentLog, translateTimeoutMs: 50, markGraceMs: 30 });
+  const session = new CallSession("s1", SELLER, BUYER, {
+    phone, speech, interpreter: interpreter ?? new ScriptedInterpreter(script), log: silentLog, interpretTimeoutMs: 50, markGraceMs: 30,
+  });
   phone.session = session;
   return { phone, speech, session };
 }
 
-async function connect({ session }: ReturnType<typeof setup>) {
-  session.start();
-  session.legEvent("seller", "connected");
-  session.legEvent("buyer", "connected");
+async function connect(env: ReturnType<typeof setup>) {
+  env.session.start();
+  env.session.legEvent("seller", "connected");
+  env.session.legEvent("buyer", "connected");
   await tick();
+  env.speech.heard.seller = [];
+  env.speech.heard.buyer = [];
 }
 
-const say = (speech: FakeSpeech, language: string, text: string) => speech.listeners[language].onFinal(text);
+/** Says a line on a leg and waits until the call is listening again. */
+async function say(env: ReturnType<typeof setup>, leg: Leg, text: string) {
+  const before = { seller: env.speech.heard.seller.length, buyer: env.speech.heard.buyer.length };
+  env.speech.listeners[leg === "seller" ? SELLER.language : BUYER.language].onFinal(text);
+  await tick(15);
+  return { seller: env.speech.heard.seller.slice(before.seller), buyer: env.speech.heard.buyer.slice(before.buyer) };
+}
 
-describe("CallSession", () => {
-  it("relays Hindi to the buyer in Bengali and Bengali to the seller in Hindi", async () => {
+const FLOOR_SIGNS = [/1,?420/, /১,?৪২০/, /न्यूनतम/, /न्यूनतम कीमत/, /floor/i];
+
+describe("a full deal on the phone", () => {
+  it("is negotiated, read back, confirmed by both, and ends; the buyer never hears the floor", async () => {
     const env = setup();
     await connect(env);
-    const { session, speech, phone } = env;
-    expect(phone.dialled).toEqual(["seller", "buyer"]);
-    expect(session.state.phase).toBe("listening");
+    let ended = "";
+    env.session.whenEnded((r) => (ended = r));
 
-    say(speech, "hi-IN", "पचास बॉक्स चाहिए?");
-    await tick();
-    expect(speech.spoken.buyer).toEqual(["[bn-IN] पचास बॉक्स चाहिए?"]);
-    expect(speech.spoken.seller).toEqual([]);
-    expect(session.state.phase).toBe("listening");
+    let heard = await say(env, "buyer", "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    expect(heard.seller.at(-1)).toBe("[hi-IN] ৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
 
-    say(speech, "bn-IN", "হ্যাঁ, লাগবে।");
-    await tick();
-    expect(speech.spoken.seller).toEqual(["[hi-IN] হ্যাঁ, লাগবে।"]);
-    expect(session.record.map((t) => [t.speaker, t.lang, t.translatedLang])).toEqual([["seller", "hi-IN", "bn-IN"], ["buyer", "bn-IN", "hi-IN"]]);
-    // The speaker heard the filler each time; greetings were cached phrases.
-    expect(phone.heard.seller.filter((m) => m.includes("filler"))).toHaveLength(1);
-    expect(speech.phrases).toContain("एक पल, बात पहुँचा रहे हैं।");
-    expect(session.timings).toHaveLength(2);
+    // No unit: the seller is asked, and the buyer hears nothing yet.
+    heard = await say(env, "seller", "रेट चौदह सौ अस्सी।");
+    expect(heard.buyer.filter((t) => !t.includes("মুহূর্ত"))).toEqual([]);
+    expect(heard.seller.at(-1)).toMatch(/प्रति बॉक्स या प्रति किलो/);
+    // Only the seller may answer that.
+    env.speech.listeners[BUYER.language].onFinal("হ্যালো?");
+    await tick(15);
+    expect(env.session.state.turn).toBeNull();
+
+    heard = await say(env, "seller", "प्रति बॉक्स।");
+    expect(heard.buyer.join(" ")).toMatch(/1,480|১,৪৮০|1480/);
+
+    // A counter below the floor: the seller hears it, then a private note; the buyer hears nothing of it.
+    heard = await say(env, "buyer", "চোদ্দশো টাকা বাক্স, তিরিশ দিনের ক্রেডিট।");
+    expect(heard.seller.at(-1)).toMatch(/न्यूनतम कीमत/);
+    expect(heard.seller.at(-1)).toMatch(/1,420/);
+
+    await say(env, "seller", "चौदह सौ अस्सी फाइनल। भाड़ा आपका, डिलीवरी सात दिन में।");
+
+    // The buyer closes: both hear the final terms from templates, in their own language.
+    heard = await say(env, "buyer", "ঠিক আছে, ডিল ফাইনাল করুন।");
+    const readBackSeller = heard.seller.at(-1)!;
+    const readBackBuyer = heard.buyer.at(-1)!;
+    expect(readBackSeller).toMatch(/फाइनल शर्तें/);
+    expect(readBackSeller).toMatch(/74,000/); // 50 × 1,480
+    expect(readBackBuyer).toMatch(/পাকা|নিশ্চিত|শর্ত/);
+    expect(env.session.desk.deal.phase).toBe("awaiting_confirmation");
+
+    // Yes by voice from the seller, and by keypad from the buyer.
+    await say(env, "seller", "हाँ, पक्का।");
+    env.session.dtmf("buyer", "1");
+    await tick(30);
+    expect(env.session.desk.deal.phase).toBe("confirmed");
+    expect(ended).toBe("confirmed");
+    expect(env.phone.hungUp.sort()).toEqual(["buyer", "seller"]);
+    expect(env.speech.heard.buyer.at(-1)).toMatch(/WhatsApp/);
+    if (process.env.SHOW_DEAL) console.log(JSON.stringify(env.speech.heard, null, 1));
+
+    // Seller-only never reaches the buyer: not on the call, not in the shared record.
+    for (const text of env.speech.heard.buyer) for (const sign of FLOOR_SIGNS) expect(text).not.toMatch(sign);
+    const summary = env.session.summary();
+    for (const turn of summary.turns) expect(JSON.stringify(turn)).not.toMatch(/1,?420|न्यूनतम/);
+    expect(summary.sellerNotes).toHaveLength(1);
+    expect(summary.sellerNotes[0]).toMatchObject({ speaker: "agent1", visibility: "seller_only" });
+    expect(summary.deal).toMatchObject({ phase: "confirmed", lines: [{ product: "E6013", sizeMm: 2.5, quantity: { amount: 50, unit: "box" }, price: { amount: 1480, unit: "per_box" } }] });
+    expect(JSON.stringify(summary.deal)).not.toMatch(/1420/);
   });
 
-  it("lets only the first speaker through and keeps the other's audio from the recogniser", async () => {
-    const env = setup({ translate: () => new Promise((resolve) => setTimeout(() => resolve("ok"), 20)) });
+  it("never sends the interpreter a floor price", async () => {
+    const interpreter = new ScriptedInterpreter(DEAL);
+    const env = setup(DEAL, interpreter);
     await connect(env);
-    const { session, speech } = env;
-    say(speech, "hi-IN", "पहला");
-    say(speech, "bn-IN", "দ্বিতীয়");
-    expect(session.state.turn?.speaker).toBe("seller");
-    // While translating, the buyer's line feeds silence to the recogniser.
-    session.audio("buyer", Int16Array.from([9000, -9000, 9000, -9000]));
-    const sent = speech.listeners["bn-IN"].sent.at(-1)!;
-    expect([...base64ToPcm(sent.toString("base64"))]).toEqual([0, 0, 0, 0]);
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    expect(speech.spoken.seller).toEqual([]);
-    expect(session.state.phase).toBe("listening");
+    await say(env, "buyer", "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    await say(env, "buyer", "চোদ্দশো টাকা বাক্স, তিরিশ দিনের ক্রেডিট।");
+    await say(env, "seller", "रेट चौदह सौ अस्सी।");
+    for (const call of interpreter.calls) expect(call.context).not.toMatch(/1420|1,420|floor/i);
   });
 
-  it("retries a slow translation once, then asks the speaker to repeat", async () => {
+  it("checks figures with the speaker when the interpreter is unsure; the listener hears nothing until yes", async () => {
+    const script = { "पचास बॉक्स, चौदह सौ अस्सी प्रति बॉक्स।": { items: [item({ product_code: "E6013", size_mm: 2.5, quantity: 50, quantity_unit: "box", price: 1480, price_unit: "per_box" })], llm_confidence: 0.6 } };
+    const env = setup(script);
+    await connect(env);
+    let heard = await say(env, "seller", "पचास बॉक्स, चौदह सौ अस्सी प्रति बॉक्स।");
+    expect(heard.seller.at(-1)).toMatch(/50 बॉक्स.*1,480.*सही है\?/);
+    expect(heard.buyer).toEqual([]);
+    expect(env.session.desk.deal.lines).toEqual([]);
+
+    heard = await say(env, "seller", "हाँ");
+    expect(heard.buyer.at(-1)).toContain("चौदह सौ अस्सी");
+    expect(env.session.desk.deal.lines[0].price.value).toEqual({ amount: 1480, unit: "per_box" });
+  });
+
+  it("a no to the figure check asks the speaker again and records nothing", async () => {
+    const script = { "पचास बॉक्स": { items: [item({ quantity: 50, quantity_unit: "box" })], llm_confidence: 0.5 } };
+    const env = setup(script);
+    await connect(env);
+    await say(env, "seller", "पचास बॉक्स");
+    env.session.dtmf("seller", "2");
+    await tick(20);
+    expect(env.speech.heard.seller.at(-1)).toMatch(/फिर बोलिए/);
+    expect(env.speech.heard.buyer).toEqual([]);
+    expect(env.session.desk.deal.lines).toEqual([]);
+  });
+
+  it("a slow interpreter is tried once more, then the speaker is asked to repeat", async () => {
     let calls = 0;
-    const env = setup({ translate: ({ signal }) => { calls++; return new Promise((_r, reject) => signal?.addEventListener("abort", () => reject(new Error("TIMEOUT")))); } });
+    const env = setup(DEAL, { extract: () => { calls++; return new Promise(() => {}); } });
     await connect(env);
-    say(env.speech, "bn-IN", "...");
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await say(env, "buyer", "...");
+    await tick(150);
     expect(calls).toBe(2);
-    expect(env.phone.heard.buyer.some((m) => m.includes("repeat"))).toBe(true);
-    expect(env.speech.spoken.seller).toEqual([]);
+    expect(env.speech.heard.buyer.at(-1)).toMatch(/আরেকবার বলুন/);
+    expect(env.speech.heard.seller.filter((t) => !t.includes("एक पल"))).toEqual([]);
     expect(env.session.state.phase).toBe("listening");
   });
 
-  it("carries on if Exotel never confirms a mark", async () => {
-    const env = setup();
-    env.phone.autoMark = false;
+  it("while a turn is being handled, the other line feeds silence to its recogniser", async () => {
+    const env = setup(DEAL, { extract: () => new Promise(() => {}) });
     await connect(env);
-    await new Promise((resolve) => setTimeout(resolve, 80));
-    expect(env.session.state.phase).toBe("listening");
+    env.speech.listeners[SELLER.language].onFinal("पहला");
+    env.session.audio("buyer", Int16Array.from([9000, -9000, 9000, -9000]));
+    const sent = env.speech.listeners[BUYER.language].sent.at(-1)!;
+    expect([...base64ToPcm(sent.toString("base64"))]).toEqual([0, 0, 0, 0]);
+  });
+});
+
+describe("seller-only guards", () => {
+  it("outputsFor drops a private line addressed to the buyer", () => {
+    const deal = setup().session.desk.deal;
+    const outputs = outputsFor(deal, [{ type: "not_in_catalogue", to: "buyer" as "seller", silent: true, lineId: "x" }], { seller: "hi-IN", buyer: "bn-IN" });
+    expect(outputs).toEqual([]);
   });
 
+  it("the session refuses to speak a private line on the buyer's call", async () => {
+    const env = setup();
+    await connect(env);
+    env.session.dispatch({ type: "transcript", leg: "seller", text: "x" });
+    env.session.dispatch({ type: "interpreted", turnId: env.session.state.turn!.id, outputs: [{ leg: "buyer", text: "SECRET floor ₹1,420", private: true }] });
+    await tick(20);
+    expect(env.speech.heard.buyer.join(" ")).not.toContain("SECRET");
+    expect(env.session.state.phase).toBe("listening");
+  });
+});
+
+describe("other endings", () => {
   it("tells the seller and hangs up when the buyer's line drops", async () => {
     const env = setup();
     await connect(env);
     let reason = "";
     env.session.whenEnded((r) => (reason = r));
-    env.session.legEvent("buyer", "ended" as LegEvent);
+    env.session.legEvent("buyer", "ended");
     await tick();
-    expect(env.phone.heard.seller.at(-1)).toContain("lineDropped");
+    expect(env.speech.heard.seller.at(-1)).toMatch(/लाइन कट गई/);
     expect(env.phone.hungUp).toEqual(["seller"]);
     expect(reason).toBe("buyer_hung_up");
-    expect(env.session.summary()).toMatchObject({ phase: "ended", endReason: "buyer_hung_up" });
   });
 
   it("treats a failed dial as the leg failing", async () => {
@@ -163,5 +282,21 @@ describe("CallSession", () => {
     env.session.start();
     await tick();
     expect(reason).toBe("seller_no_answer");
+  });
+});
+
+describe("yes and no", () => {
+  it("are recognised only in short answers made of such words", () => {
+    expect(yesNo("हाँ, पक्का।")).toBe("yes");
+    expect(yesNo("হ্যাঁ")).toBe("yes");
+    expect(yesNo("ঠিক আছে")).toBe("yes");
+    expect(yesNo("Yes")).toBe("yes");
+    expect(yesNo("ਹਾਂ ਜੀ")).toBe("yes");
+    expect(yesNo("ಹೌದು")).toBe("yes");
+    expect(yesNo("नहीं")).toBe("no");
+    expect(yesNo("না")).toBe("no");
+    expect(yesNo("हाँ, 45 दिन क्रेडिट")).toBeNull();
+    expect(yesNo("नहीं, क्रेडिट चाहिए")).toBeNull();
+    expect(yesNo("")).toBeNull();
   });
 });

@@ -123,7 +123,7 @@ describe("POST /calls/start", () => {
       return new Response(JSON.stringify({ Call: { Sid: `CA${dialled.length}` } }));
     });
     const speech = { listen: () => ({ send() {}, close() {} }), voice: () => ({ speak: async () => {}, close() {} }), phrase: async () => Buffer.alloc(0) };
-    const { server } = createCallServer(silentLog, env, phone, { speech, translator: { translate: async ({ text }) => text } });
+    const { server } = createCallServer(silentLog, env, phone, { speech, interpreter: { extract: async () => { throw new Error("unused"); } } });
     await new Promise<void>((resolve) => server.listen(0, resolve));
     running.push(server);
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

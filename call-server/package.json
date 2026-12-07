@@ -9,8 +9,8 @@
     "test": "vitest run",
     "call": "tsx scripts/call.ts",
     "sarvam:check": "tsx scripts/sarvam-check.ts",
-    "translate:check": "tsx scripts/translate-check.ts",
-    "deal": "tsx scripts/deal.ts"
+    "deal": "tsx scripts/deal.ts",
+    "deal:check": "tsx scripts/deal-check.ts"
   },
   "type": "module",
   "dependencies": {
