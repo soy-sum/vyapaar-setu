@@ -47,6 +47,7 @@ Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; n
 - `lib/sample-deal/` keyless guided replay: only words and extractions are scripted, the real engine does the rest. Every line has a recording in `public/sample` (a test checks); after changing wording run `npm run sample:audio`
 - `lib/server/` server-only key resolution, session cookie, turn limit, responses
 - `lib/languages.ts` exactly 6: en, hi, bn, pa, mr, kn; `lib/headers.ts`, `lib/client-settings.ts` bring-your-own-key plumbing
+- `call-server/` phone calls (finale spec `SPEC-phone-calls.md`, branch `phone-call`): separate Node 20 process, its own package.json, tests and `.env`; excluded from the web app build and Docker image. Exactly one instance. See `call-server/README.md`
 
 ## Deal engine rules
 - The LLM is not trusted: `lib/deal/ground.ts` removes units that are not in the transcript, compares the numbers on the card and in the translation with the transcript (`numbers.ts`), and rejects the wrong script. A translation whose numbers are still wrong after one retry is never spoken: the engine emits `deliver_corrected`, built from the card, or asks again. A real model invented a unit and used the wrong script.
