@@ -163,6 +163,29 @@ Setup:
 3. This server's `.env`: the same `SUPABASE_*`, plus `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`.
 4. Open http://localhost:3000/setu, add your phone in the profile, add a buyer, press Start deal call.
 
+### App-to-phone calls (one phone is enough)
+
+An addition, not a replacement: **Start deal call** still rings both phones. **Call from the
+app** (buyer page) makes the seller's browser her side of the call and phones only the buyer.
+
+- `src/browser/legs.ts`: `BrowserLegs` speaks the same `TelephonyAdapter` interface as Exotel, and
+  `TelephonyRouter` sends an app call's seller leg to the browser, everything else to Exotel. The
+  coordinator, deal engine, buyer opening, records and quotation do not change.
+- `POST /calls/start { buyerId, mode: "app" }` needs no seller phone and answers with
+  `join: wss://<PUBLIC_HOST>/browser/<token>`. The token is random, single use, for that call
+  only, and expires after 90 s (the call then ends as "seller didn't answer"). The browser never
+  sees `WEBHOOK_SECRET`.
+- Audio both ways is 8 kHz PCM16 binary frames, like a phone leg; the browser
+  (`lib/finale/app-call.ts`, `pcm.ts`, `public/setu-mic-worklet.js`) brings its microphone down to
+  8 kHz and plays Setu's audio, then reports each mark once it has played. Control messages are
+  JSON: `ready`, `mark`, `clear`, `phase` (and whether her voice counts now), `ended`; from the
+  browser `played`, `key` (on-screen Yes = 1, No = 2) and `hangup`.
+- Needs the tunnel (`PUBLIC_HOST`) like any call, and a browser on `localhost` or https for the
+  microphone. Headphones help: Setu's voice from speakers can reach the microphone, though her
+  side is only listened to on her turn.
+- Later: send 16 kHz from the browser for better recognition; push-to-talk to end her turns
+  without the silence wait.
+
 ## Security
 
 - Keys live only in `call-server/.env` (ignored by git) or the host's environment settings.

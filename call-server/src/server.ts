@@ -7,6 +7,7 @@
 //                                { buyerId } loads both and the catalogue from Supabase (M5), or
 //                                { seller, buyer } with name, phone, language (no database)
 //   GET  /calls/:id              a deal call's phase and shared record (token required)
+//   WS   /browser/<join token>   app-to-phone: the seller's browser is her side of the call
 //   WS   /media                  the call's audio, both ways                 (token required)
 
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
@@ -18,11 +19,14 @@ import { SarvamSpeech, type Speech } from "./call/speech.js";
 import { LlmProvider } from "@/lib/providers/llm";
 import type { Interpreter } from "./call/deal-desk.js";
 import { CallRecorder, loadParties, StartError } from "./calls.js";
+import { BrowserLegs, TelephonyRouter } from "./browser/legs.js";
+import { isOpen } from "./call/coordinator.js";
+import type { SessionHooks } from "./call/session.js";
 import { Db, dbConfig, DbError, DEMO_SELLER_ID } from "@/lib/finale/db";
 import type { Floors } from "@/lib/deal/types";
 import { deliverQuotation } from "./quotation/send.js";
 import { WhatsApp, whatsAppConfig } from "./quotation/whatsapp.js";
-import { EXOTEL_KEYS, KeyNotSetError, maskPhone, missing, requireSettings, SARVAM_KEYS, setting } from "./config.js";
+import { EXOTEL_KEYS, hostOnly, KeyNotSetError, maskPhone, missing, requireSettings, SARVAM_KEYS, setting } from "./config.js";
 import { ExotelAdapter, ExotelError } from "./exotel/adapter.js";
 import type { Log } from "./log.js";
 import { EchoMode } from "./modes/echo.js";
@@ -107,17 +111,19 @@ export interface ServerOptions {
   /** null = no database even if configured (tests). */
   db?: Db | null;
   whatsapp?: WhatsApp | null;
+  /** How long an app call waits for the seller's browser to join (tests shorten it). */
+  joinTimeoutMs?: number;
 }
 
 const PHONE = /^\+?\d{10,13}$/;
 
 /** Reads one side of a /calls/start body; null if it is not usable. */
-export function readPerson(value: unknown, fallbackLanguage: string): Person | null {
+export function readPerson(value: unknown, fallbackLanguage: string, phoneOptional = false): Person | null {
   const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const phone = typeof v.phone === "string" ? v.phone.replace(/[\s-]/g, "") : "";
   const name = typeof v.name === "string" ? v.name.trim().slice(0, 40) : "";
   const language = v.language ?? fallbackLanguage;
-  if (!PHONE.test(phone) || !name || !isLanguageCode(language)) return null;
+  if (!(PHONE.test(phone) || (phoneOptional && phone === "")) || !name || !isLanguageCode(language)) return null;
   return { name, phone, language };
 }
 
@@ -127,22 +133,25 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
   // Calls stay in memory: this is why the server must run as exactly one instance.
   const sessions = new Map<string, CallSession>();
   let speech = options.speech;
+  // App-to-phone calls put the seller's side in her browser; everything else goes to Exotel.
+  const browser = new BrowserLegs(log, options.joinTimeoutMs);
+  const telephony = new TelephonyRouter(phone, browser);
 
-  phone.onAudio((ref, pcm) => {
+  telephony.onAudio((ref, pcm) => {
     const session = sessions.get(ref.sessionId);
     if (session) session.audio(ref.leg, pcm);
     else modes.get(refKey(ref))?.audio(pcm);
   });
-  phone.onMark((ref, name) => {
+  telephony.onMark((ref, name) => {
     const session = sessions.get(ref.sessionId);
     if (session) session.mark(ref.leg, name);
     else modes.get(refKey(ref))?.mark(name);
   });
-  phone.onDtmf((ref, digit) => {
+  telephony.onDtmf((ref, digit) => {
     log.info("dtmf", { leg: refKey(ref), digit });
     sessions.get(ref.sessionId)?.dtmf(ref.leg, digit);
   });
-  phone.onLegEvent((ref, event) => {
+  telephony.onLegEvent((ref, event) => {
     const session = sessions.get(ref.sessionId);
     if (session) return session.legEvent(ref.leg, event);
     const key = refKey(ref);
@@ -203,7 +212,9 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         return json(res, 200, { sessionId, callId, mode: kind });
       }
       if (req.method === "POST" && url.pathname === "/calls/start") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { seller?: unknown; buyer?: unknown; buyerId?: unknown };
+        const body = JSON.parse((await readBody(req)) || "{}") as { seller?: unknown; buyer?: unknown; buyerId?: unknown; mode?: unknown };
+        // "app": the seller talks in her browser and only the buyer is phoned.
+        const app = body.mode === "app";
         const db = options.db === undefined ? (dbConfig(env) ? new Db(dbConfig(env)!) : null) : options.db;
         let seller: Person | null;
         let buyer: Person | null;
@@ -211,10 +222,10 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         let buyerId: string | null = null;
         if (typeof body.buyerId === "string") {
           if (!db) return json(res, 503, { error: "KEY_NOT_SET", missing: ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"] });
-          const parties = await loadParties(db, body.buyerId);
+          const parties = await loadParties(db, body.buyerId, undefined, { sellerPhoneOptional: app });
           ({ seller, buyer, floors, buyerId } = parties);
         } else {
-          seller = readPerson(body.seller, "hi-IN");
+          seller = readPerson(body.seller, "hi-IN", app);
           buyer = readPerson(body.buyer, "bn-IN");
         }
         if (!seller || !buyer) return json(res, 400, { error: "BAD_PARTIES", hint: "send { buyerId }, or seller and buyer each with name, phone and a language code such as hi-IN" });
@@ -229,9 +240,20 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         const recorder = db && buyerId
           ? new CallRecorder(db, await db.createCall({ seller_id: DEMO_SELLER_ID, buyer_id: buyerId, session_id: id, status: "dialing_seller" }), log)
           : null;
-        const session = new CallSession(id, seller, buyer, { phone, speech, interpreter, log, floors, hooks: recorder?.hooks() });
+        const joinToken = app ? browser.register(id) : null;
+        const saved = recorder?.hooks();
+        const hooks: SessionHooks = {
+          record: saved?.record,
+          phase: (phase, dealPhase) => {
+            saved?.phase?.(phase, dealPhase);
+            const current = sessions.get(id);
+            if (app && current) browser.notify(id, { type: "phase", phase, open: isOpen(current.state, "seller") });
+          },
+        };
+        const session = new CallSession(id, seller, buyer, { phone: telephony, speech, interpreter, log, floors, hooks });
         sessions.set(id, session);
         session.whenEnded((reason) => {
+          if (app) browser.notify(id, { type: "ended", reason });
           // Kept for an hour after it ends so its record can still be read.
           setTimeout(() => sessions.delete(id), 3_600_000).unref();
           if (recorder) void recorder.finish(session, reason, whatsapp, buyerId!);
@@ -242,7 +264,8 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
           }
         });
         session.start();
-        return json(res, 200, { id, callId: recorder?.row.id ?? null, phase: session.state.phase });
+        const join = joinToken ? `wss://${hostOnly(setting("PUBLIC_HOST", env)!)}/browser/${joinToken}` : null;
+        return json(res, 200, { id, callId: recorder?.row.id ?? null, phase: session.state.phase, mode: app ? "app" : "phone", join });
       }
       const callMatch = /^\/calls\/([\w-]+)$/.exec(url.pathname);
       if (req.method === "GET" && callMatch) {
@@ -263,6 +286,14 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1_000_000 });
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url ?? "/", "http://local");
+    // The seller's browser on an app call: its own single-use token, not the webhook secret.
+    if (url.pathname.startsWith("/browser/")) {
+      const joinToken = url.pathname.slice("/browser/".length);
+      sockets.handleUpgrade(req, socket, head, (ws) => {
+        if (!browser.attach(ws, joinToken)) ws.close(1008, "unknown or used link");
+      });
+      return;
+    }
     const given = mediaToken(url);
     if (given === null || !sameSecret(given, token())) {
       // The shape of the address only, never the token itself, so a mismatch can be diagnosed.
@@ -281,5 +312,5 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
     });
   });
 
-  return { server, phone, sessions };
+  return { server, phone, sessions, browser };
 }

@@ -42,12 +42,13 @@ export function finalStatus(reason: string, consent: boolean | null): string {
   return consent ? "not_confirmed" : "ended";
 }
 
-export async function loadParties(db: Db, buyerId: string, sellerId = DEMO_SELLER_ID): Promise<{ seller: Person; buyer: Person; floors: Floors; sellerId: string; buyerId: string }> {
+export async function loadParties(db: Db, buyerId: string, sellerId = DEMO_SELLER_ID, options: { sellerPhoneOptional?: boolean } = {}): Promise<{ seller: Person; buyer: Person; floors: Floors; sellerId: string; buyerId: string }> {
   const [seller, buyer, products] = await Promise.all([db.seller(sellerId), db.buyer(buyerId).catch(() => null), db.products(sellerId)]);
   if (!buyer || buyer.seller_id !== sellerId) throw new StartError("BUYER_NOT_FOUND");
-  if (!seller.phone) throw new StartError("SELLER_PHONE_NOT_SET");
+  // On an app call the seller talks in her browser, so her phone is only for the quotation.
+  if (!seller.phone && !options.sellerPhoneOptional) throw new StartError("SELLER_PHONE_NOT_SET");
   return {
-    seller: { name: seller.name, phone: seller.phone, language: seller.language },
+    seller: { name: seller.name, phone: seller.phone ?? "", language: seller.language },
     buyer: { name: buyer.name, phone: buyer.phone, language: buyer.language },
     floors: floorsFrom(products),
     sellerId,

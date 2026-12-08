@@ -47,7 +47,7 @@ Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; n
 - `lib/sample-deal/` keyless guided replay: only words and extractions are scripted, the real engine does the rest. Every line has a recording in `public/sample` (a test checks); after changing wording run `npm run sample:audio`
 - `lib/server/` server-only key resolution, session cookie, turn limit, responses
 - `lib/languages.ts` exactly 6: en, hi, bn, pa, mr, kn; `lib/headers.ts`, `lib/client-settings.ts` bring-your-own-key plumbing
-- `app/setu/`, `components/setu/`, `app/api/setu/` the phone-call app (buyers, catalogue, Start deal call, live transcript, history). `lib/finale/` server-only Supabase access (`db.ts`, service-role key, never in the browser), route guard with optional `SETU_PASSCODE` (`api.ts`). `supabase/` migration and seed. Without Supabase keys these pages say so and the browser demo is unaffected
+- `app/setu/`, `components/setu/`, `app/api/setu/` the phone-call app (buyers, catalogue, Start deal call, Call from the app, live transcript, history). App-to-phone: `lib/finale/app-call.ts`, `pcm.ts`, `public/setu-mic-worklet.js`; the call server side is `call-server/src/browser/`. `lib/finale/` server-only Supabase access (`db.ts`, service-role key, never in the browser), route guard with optional `SETU_PASSCODE` (`api.ts`). `supabase/` migration and seed. Without Supabase keys these pages say so and the browser demo is unaffected
 - `call-server/` phone calls (finale spec `SPEC-phone-calls.md`, branch `phone-call`): separate Node 20 process, its own package.json, tests and `.env`; excluded from the web app build and Docker image. Exactly one instance. See `call-server/README.md`
 
 ## Deal engine rules

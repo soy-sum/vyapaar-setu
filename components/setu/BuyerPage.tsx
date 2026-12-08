@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatINR } from "@/lib/deal/format";
+import { AppCall, type AppCallView } from "@/lib/finale/app-call";
 import { api, END_TEXT, isFinished, problem, STATUS_TEXT } from "@/lib/finale/client";
 import type { Buyer, Seller } from "@/lib/finale/db";
-import { Chip, PRIMARY } from "../Icons";
+import { Chip, PRIMARY, SECONDARY } from "../Icons";
+import { AppCallPanel } from "./AppCallPanel";
 import { languageName } from "./BuyersPage";
 import { CallView } from "./CallView";
 import { CARD, ErrorLine, SetuShell } from "./SetuShell";
@@ -66,6 +68,31 @@ export function BuyerPage({ buyerId }: { buyerId: string }) {
   }, [buyerId]);
   useEffect(() => { void load(); }, [load]);
 
+  // App-to-phone: this browser is the seller's side of the call.
+  const appCall = useRef<AppCall | null>(null);
+  const [appView, setAppView] = useState<AppCallView | null>(null);
+  const appBusy = appView !== null && ["starting", "joining", "live"].includes(appView.status);
+  useEffect(() => () => appCall.current?.hangup(), []);
+
+  async function startAppCall() {
+    setError(null);
+    const call = new AppCall(setAppView);
+    appCall.current = call;
+    setAppView(call.view);
+    // The microphone and sound are switched on inside this click, as browsers require.
+    if (!(await call.prepare())) return;
+    const r = await api<{ callId: string; join: string | null }>("/calls", { method: "POST", body: { buyerId, mode: "app" } });
+    if (!r.ok || !r.data.join) {
+      call.hangup();
+      setAppView(null);
+      setError(r.ok ? "The call server did not send a link to join." : problem(r));
+      return;
+    }
+    setActive(r.data.callId);
+    call.join(r.data.join);
+    void load();
+  }
+
   return (
     <SetuShell title={buyer?.name ?? "Buyer"}>
       <div className="grid gap-5">
@@ -73,25 +100,47 @@ export function BuyerPage({ buyerId }: { buyerId: string }) {
           {buyer && (
             <p className="text-muted tabular-nums">{buyer.phone} · speaks {languageName(buyer.language)}{buyer.language_confirmed ? " (confirmed on a call)" : ""}</p>
           )}
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              disabled={starting || !buyer}
-              className={`${PRIMARY} text-lg disabled:opacity-50`}
-              onClick={async () => {
-                setStarting(true);
-                setError(null);
-                const r = await api<{ callId: string }>("/calls", { method: "POST", body: { buyerId } });
-                setStarting(false);
-                if (r.ok) { setActive(r.data.callId); void load(); } else setError(problem(r));
-              }}
-            >
-              {starting ? "Starting…" : "Start deal call"}
-            </button>
-            <p className="text-sm text-muted">Setu rings you first{seller?.phone ? ` (${seller.phone})` : ""}, then {buyer?.name ?? "the buyer"}. Each of you hears only your own language.</p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div>
+              <button
+                type="button"
+                disabled={starting || !buyer || appBusy}
+                className={`${PRIMARY} w-full text-lg disabled:opacity-50`}
+                onClick={async () => {
+                  setStarting(true);
+                  setError(null);
+                  const r = await api<{ callId: string }>("/calls", { method: "POST", body: { buyerId } });
+                  setStarting(false);
+                  if (r.ok) { setActive(r.data.callId); void load(); } else setError(problem(r));
+                }}
+              >
+                {starting ? "Starting…" : "Start deal call"}
+              </button>
+              <p className="mt-1.5 text-sm text-muted">Setu rings you first{seller?.phone ? ` (${seller.phone})` : ""}, then {buyer?.name ?? "the buyer"}. Each of you hears only your own language.</p>
+            </div>
+            <div>
+              <button
+                type="button"
+                disabled={starting || !buyer || appBusy}
+                className={`${SECONDARY} w-full text-lg disabled:opacity-50`}
+                onClick={() => void startAppCall()}
+              >
+                Call from the app
+              </button>
+              <p className="mt-1.5 text-sm text-muted">You talk here, in this browser (headphones help). Setu rings only {buyer?.name ?? "the buyer"}.</p>
+            </div>
           </div>
           <ErrorLine text={error} />
         </section>
+        {appView && (
+          <AppCallPanel
+            view={appView}
+            buyer={buyer?.name ?? "the buyer"}
+            onMute={(muted) => appCall.current?.setMuted(muted)}
+            onKey={(digit) => appCall.current?.press(digit)}
+            onHangup={() => appCall.current?.hangup()}
+          />
+        )}
         {active && <CallView key={active} callId={active} sellerName={seller?.name ?? "You"} />}
         <section className={CARD}>
           <h2 className="font-display text-xl font-bold">Calls with {buyer?.name ?? "this buyer"}</h2>
