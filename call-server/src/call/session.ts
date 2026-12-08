@@ -28,8 +28,14 @@ export interface SessionDeps {
   log: Log;
   /** The seller's own floor prices; the catalogue's are used for anything missing. Seller only. */
   floors?: Floors;
-  /** Per try; a slow turn is tried once more, then the speaker is asked to repeat (SPEC 8: 5 s). */
+  /**
+   * How long one turn may take to interpret before the speaker is asked to repeat. A slow answer
+   * is waited for, not abandoned: on 9 Dec 2026 Gemini took 5–8 s, and giving up at 5 s and
+   * asking again turned slow turns into failed ones. Default 10 s.
+   */
   interpretTimeoutMs?: number;
+  /** After this long, the speaker hears "still translating". Default 4 s. */
+  stillWorkingAfterMs?: number;
   /** If Exotel never confirms a mark, we carry on this long after the audio should have ended. */
   markGraceMs?: number;
   /** Told about each new record line and phase change, to save them (Supabase). Never throw. */
@@ -297,16 +303,21 @@ export class CallSession {
       this.timer.mark("transcript");
     }
     this.deps.log.info("turn heard", { session: this.id, turn: turnId, speaker, text, digit });
-    const timeout = this.deps.interpretTimeoutMs ?? 5000;
+    const budget = this.deps.interpretTimeoutMs ?? 10_000;
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(new Error("TIMEOUT")), budget);
+    const reassure = digit ? null : setTimeout(() => this.dispatch({ type: "still_working", turnId }), this.deps.stillWorkingAfterMs ?? 4000);
+    const stop = () => {
+      clearTimeout(deadline);
+      if (reassure) clearTimeout(reassure);
+    };
+    const timedOut = new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason)));
+    timedOut.catch(() => {});
+    // One answer is waited for until the deadline. Only a real error (not slowness) is tried again.
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(new Error("TIMEOUT")), timeout);
       try {
-        const result = await Promise.race([
-          this.desk.handle(speaker, text, digit, controller.signal),
-          new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(controller.signal.reason))),
-        ]);
-        clearTimeout(timer);
+        const result = await Promise.race([this.desk.handle(speaker, text, digit, controller.signal), timedOut]);
+        stop();
         this.timer.mark("translation");
         this.deps.log.info("turn result", {
           session: this.id,
@@ -319,10 +330,11 @@ export class CallSession {
         if (!result.outputs.some((o) => "text" in o && o.leg === other(speaker))) this.timer.finish();
         return;
       } catch (error) {
-        clearTimeout(timer);
         this.deps.log.warn("interpretation failed", { session: this.id, turn: turnId, attempt, error: String((error as Error).message ?? error) });
+        if (controller.signal.aborted) break;
       }
     }
+    stop();
     this.timer.finish();
     this.dispatch({ type: "interpret_failed", turnId });
   }

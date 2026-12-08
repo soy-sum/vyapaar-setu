@@ -121,7 +121,8 @@ Failures (SPEC 8):
 | Buyer refuses consent | Goodbye to buyer, seller is told |
 | Unclear speech (≥ 0.6 s of voice, empty transcript) | "Please say that again"; on a yes/no question the second miss adds "press 1 for yes, 2 for no". Line noise alone is ignored |
 | Figure not confidently understood | Read back to its speaker for yes/no first (M3) |
-| Interpreter or speech service slow (> 5 s) or failing | Tried once more, then "please say that again"; text-to-speech falls back from streaming to a single request |
+| Interpreter slow | Waited for, not abandoned: after 4 s the speaker hears "still translating"; only after 10 s (`interpretTimeoutMs`) is the speaker asked to repeat. On 9 Dec 2026 Gemini took 5–8 s, and the old rule (give up at 5 s, ask again) turned slow turns into failed ones |
+| Interpreter or speech service failing | A real error is tried once more within the same 10 s; then "please say that again". Text-to-speech falls back from streaming to a single request |
 | One leg drops | The other is told; the record so far is kept; the call ends |
 | Server restarts | Both audio sockets close and Exotel ends the calls (history in Supabase comes with M5) |
 

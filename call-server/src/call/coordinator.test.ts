@@ -292,3 +292,19 @@ describe("phrases", () => {
     expect(phraseText("buyerJoined", "hi-IN", { seller: "Soumya", buyer: "Abhinav", other: "Abhinav" })).toBe("Abhinav जी जुड़ गए हैं। अब आप बोलिए।");
   });
 });
+
+describe("slow interpretation", () => {
+  it("tells the speaker it is still coming, and waits for that line too", () => {
+    const { state } = connected();
+    let r = run([{ type: "transcript", leg: "buyer", text: "হ্যাঁ" }], state);
+    const turnId = r.state.turn!.id;
+    r = run([{ type: "still_working", turnId }], r.state);
+    expect(kinds(r.actions)).toEqual(["say:buyer:stillWorking"]);
+    // A stale or finished turn gets nothing.
+    expect(run([{ type: "still_working", turnId: 999 }], r.state).actions).toEqual([]);
+    r = run([{ type: "interpreted", turnId, outputs: [{ leg: "seller", text: "हाँ" }] }], r.state);
+    expect(run([{ type: "still_working", turnId }], r.state).actions).toEqual([]);
+    r = playAll(r.state);
+    expect(r.state.phase).toBe("listening");
+  });
+});

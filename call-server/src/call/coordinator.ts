@@ -81,6 +81,8 @@ export type CoordinatorEvent =
   | { type: "transcript"; leg: Leg; text: string; digit?: string; unclear?: boolean }
   | { type: "interpreted"; turnId: number; outputs: Output[]; expect?: Leg | null; finish?: boolean }
   | { type: "interpret_failed"; turnId: number }
+  /** The interpreter is slow: tell the speaker it is still coming. */
+  | { type: "still_working"; turnId: number }
   | { type: "played"; leg: Leg; mark: string };
 
 export type Action =
@@ -272,6 +274,12 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
         else actions.push({ type: "speak", leg: output.leg, text: output.text, mark: mark(output.leg, "turn"), turnId, private: output.private === true });
       }
       if (s.playing.length === 0) return step(s, { type: "played", leg: "seller", mark: "" });
+      break;
+    }
+
+    case "still_working": {
+      if (s.phase !== "interpreting" || s.turn?.id !== event.turnId || s.turn.digit) break;
+      say(s.turn.speaker, "stillWorking");
       break;
     }
 

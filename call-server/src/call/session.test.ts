@@ -236,16 +236,40 @@ describe("a full deal on the phone", () => {
     expect(env.session.desk.deal.lines).toEqual([]);
   });
 
-  it("a slow interpreter is tried once more, then the speaker is asked to repeat", async () => {
+  it("a slow answer is waited for: the speaker hears 'still translating', then the listener hears it", async () => {
+    const interpreter = new ScriptedInterpreter(DEAL);
+    const slow: Interpreter = { extract: (input) => new Promise((resolve) => setTimeout(() => resolve(interpreter.extract(input)), 60)) };
+    const env = setup(DEAL, slow);
+    (env.session as unknown as { deps: { interpretTimeoutMs: number; stillWorkingAfterMs: number } }).deps.interpretTimeoutMs = 200;
+    (env.session as unknown as { deps: { stillWorkingAfterMs: number } }).deps.stillWorkingAfterMs = 20;
+    await connect(env);
+    env.speech.listeners[BUYER.language].onFinal("৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    await tick(120);
+    expect(env.speech.heard.buyer).toContain("অনুবাদ হচ্ছে, আর এক মুহূর্ত।");
+    expect(env.speech.heard.seller.at(-1)).toBe("[hi-IN] ৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    expect(env.session.state.phase).toBe("listening");
+  });
+
+  it("an answer that never comes is not asked for twice: at the deadline the speaker is asked to repeat", async () => {
     let calls = 0;
     const env = setup(DEAL, { extract: () => { calls++; return new Promise(() => {}); } });
     await connect(env);
     await say(env, "buyer", "...");
     await tick(150);
-    expect(calls).toBe(2);
+    expect(calls).toBe(1);
     expect(env.speech.heard.buyer.at(-1)).toMatch(/আরেকবার বলুন/);
     expect(env.speech.heard.seller.filter((t) => !t.includes("एक पल"))).toEqual([]);
     expect(env.session.state.phase).toBe("listening");
+  });
+
+  it("a real error (not slowness) is tried once more", async () => {
+    const interpreter = new ScriptedInterpreter(DEAL);
+    let calls = 0;
+    const env = setup(DEAL, { extract: (input) => (++calls === 1 ? Promise.reject(new Error("UNAVAILABLE")) : interpreter.extract(input)) });
+    await connect(env);
+    await say(env, "buyer", "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    expect(calls).toBe(2);
+    expect(env.speech.heard.seller.at(-1)).toBe("[hi-IN] ৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
   });
 
   it("while a turn is being handled, the other line feeds silence to its recogniser", async () => {

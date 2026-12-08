@@ -7,7 +7,7 @@ import type { LanguageCode } from "@/lib/languages";
 
 export type PhraseKey =
   | "callingBuyer" | "buyerAnswered" | "languageCheck" | "languageChoices" | "consent" | "consentDeclined" | "buyerDeclined"
-  | "buyerJoined" | "buyerHello" | "filler" | "repeat" | "keypadHint" | "buyerNoAnswer" | "buyerBusy" | "lineDropped" | "goodbye";
+  | "buyerJoined" | "buyerHello" | "filler" | "stillWorking" | "repeat" | "keypadHint" | "buyerNoAnswer" | "buyerBusy" | "lineDropped" | "goodbye";
 
 export interface PhraseNames {
   seller: string;
@@ -23,6 +23,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     callingBuyer: "नमस्ते {seller} जी। हम {buyer} जी को कॉल लगा रहे हैं, कृपया लाइन पर बने रहिए।",
     buyerJoined: "{buyer} जी जुड़ गए हैं। अब आप बोलिए।",
     filler: "एक पल, बात पहुँचा रहे हैं।",
+    stillWorking: "अभी अनुवाद हो रहा है, बस एक पल।",
     repeat: "माफ़ कीजिए, ठीक से सुनाई नहीं दिया। एक बार फिर बोलिए।",
     buyerNoAnswer: "{buyer} जी ने कॉल नहीं उठाया। बाद में फिर कोशिश करेंगे। धन्यवाद।",
     buyerBusy: "{buyer} जी की लाइन व्यस्त है। बाद में फिर कोशिश करेंगे। धन्यवाद।",
@@ -41,6 +42,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     callingBuyer: "নমস্কার {seller}। আমরা {buyer}-কে কল করছি, একটু লাইনে থাকুন।",
     buyerJoined: "{buyer} যুক্ত হয়েছেন। এবার আপনি বলুন।",
     filler: "এক মুহূর্ত, কথাটা পৌঁছে দিচ্ছি।",
+    stillWorking: "অনুবাদ হচ্ছে, আর এক মুহূর্ত।",
     repeat: "মাফ করবেন, ঠিক শুনতে পাইনি। আরেকবার বলুন।",
     buyerNoAnswer: "{buyer} ফোন ধরেননি। পরে আবার চেষ্টা করব। ধন্যবাদ।",
     buyerBusy: "{buyer}-এর লাইন ব্যস্ত। পরে আবার চেষ্টা করব। ধন্যবাদ।",
@@ -59,6 +61,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     callingBuyer: "Hello {seller}. We are calling {buyer} now, please stay on the line.",
     buyerJoined: "{buyer} has joined. Please go ahead.",
     filler: "One moment, passing it on.",
+    stillWorking: "Still translating, just a moment.",
     repeat: "Sorry, I didn't catch that. Please say it again.",
     buyerNoAnswer: "{buyer} did not answer. We will try again later. Thank you.",
     buyerBusy: "{buyer}'s line is busy. We will try again later. Thank you.",
@@ -77,6 +80,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     callingBuyer: "नमस्कार {seller} जी. आम्ही {buyer} जींना कॉल करत आहोत, कृपया लाइनवर थांबा.",
     buyerJoined: "{buyer} जी जोडले गेले आहेत. आता तुम्ही बोला.",
     filler: "एक क्षण, तुमचे बोलणे पोहोचवत आहोत.",
+    stillWorking: "भाषांतर सुरू आहे, अजून एक क्षण.",
     repeat: "माफ करा, नीट ऐकू आले नाही. कृपया पुन्हा एकदा बोला.",
     buyerNoAnswer: "{buyer} जींनी कॉल उचलला नाही. नंतर पुन्हा प्रयत्न करू. धन्यवाद.",
     buyerBusy: "{buyer} जींची लाइन व्यस्त आहे. नंतर पुन्हा प्रयत्न करू. धन्यवाद.",
@@ -95,6 +99,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     callingBuyer: "ਸਤ ਸ੍ਰੀ ਅਕਾਲ {seller} ਜੀ। ਅਸੀਂ {buyer} ਜੀ ਨੂੰ ਕਾਲ ਕਰ ਰਹੇ ਹਾਂ, ਕਿਰਪਾ ਕਰਕੇ ਲਾਈਨ 'ਤੇ ਰਹੋ।",
     buyerJoined: "{buyer} ਜੀ ਜੁੜ ਗਏ ਹਨ। ਹੁਣ ਤੁਸੀਂ ਬੋਲੋ।",
     filler: "ਇੱਕ ਪਲ, ਗੱਲ ਪਹੁੰਚਾ ਰਹੇ ਹਾਂ।",
+    stillWorking: "ਅਨੁਵਾਦ ਹੋ ਰਿਹਾ ਹੈ, ਬੱਸ ਇੱਕ ਪਲ।",
     repeat: "ਮਾਫ਼ ਕਰਨਾ, ਠੀਕ ਸੁਣਾਈ ਨਹੀਂ ਦਿੱਤਾ। ਇੱਕ ਵਾਰ ਫਿਰ ਬੋਲੋ।",
     buyerNoAnswer: "{buyer} ਜੀ ਨੇ ਕਾਲ ਨਹੀਂ ਚੁੱਕੀ। ਬਾਅਦ ਵਿੱਚ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰਾਂਗੇ। ਧੰਨਵਾਦ।",
     buyerBusy: "{buyer} ਜੀ ਦੀ ਲਾਈਨ ਰੁੱਝੀ ਹੋਈ ਹੈ। ਬਾਅਦ ਵਿੱਚ ਫਿਰ ਕੋਸ਼ਿਸ਼ ਕਰਾਂਗੇ। ਧੰਨਵਾਦ।",
@@ -113,6 +118,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     callingBuyer: "ನಮಸ್ಕಾರ {seller} ಅವರೇ. ನಾವು {buyer} ಅವರಿಗೆ ಕರೆ ಮಾಡುತ್ತಿದ್ದೇವೆ, ದಯವಿಟ್ಟು ಲೈನ್‌ನಲ್ಲಿರಿ.",
     buyerJoined: "{buyer} ಅವರು ಸೇರಿದ್ದಾರೆ. ಈಗ ನೀವು ಮಾತನಾಡಿ.",
     filler: "ಒಂದು ಕ್ಷಣ, ನಿಮ್ಮ ಮಾತನ್ನು ತಲುಪಿಸುತ್ತಿದ್ದೇವೆ.",
+    stillWorking: "ಅನುವಾದ ನಡೆಯುತ್ತಿದೆ, ಇನ್ನೊಂದು ಕ್ಷಣ.",
     repeat: "ಕ್ಷಮಿಸಿ, ಸರಿಯಾಗಿ ಕೇಳಿಸಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೊಮ್ಮೆ ಹೇಳಿ.",
     buyerNoAnswer: "{buyer} ಅವರು ಕರೆ ಸ್ವೀಕರಿಸಲಿಲ್ಲ. ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸುತ್ತೇವೆ. ಧನ್ಯವಾದಗಳು.",
     buyerBusy: "{buyer} ಅವರ ಲೈನ್ ಬ್ಯುಸಿ ಇದೆ. ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸುತ್ತೇವೆ. ಧನ್ಯವಾದಗಳು.",
@@ -169,6 +175,6 @@ export function optionsText(listener: LanguageCode, choices: LanguageCode[]): st
 
 /** Which phrases each side can hear, so a session prepares only those. */
 export const PHRASES_FOR = {
-  seller: ["callingBuyer", "buyerAnswered", "buyerJoined", "buyerDeclined", "filler", "repeat", "keypadHint", "buyerNoAnswer", "buyerBusy", "lineDropped", "goodbye"],
-  buyer: ["languageCheck", "languageChoices", "consent", "consentDeclined", "buyerHello", "filler", "repeat", "keypadHint", "lineDropped", "goodbye"],
+  seller: ["callingBuyer", "buyerAnswered", "buyerJoined", "buyerDeclined", "filler", "stillWorking", "repeat", "keypadHint", "buyerNoAnswer", "buyerBusy", "lineDropped", "goodbye"],
+  buyer: ["languageCheck", "languageChoices", "consent", "consentDeclined", "buyerHello", "filler", "stillWorking", "repeat", "keypadHint", "lineDropped", "goodbye"],
 } as const satisfies Record<"seller" | "buyer", readonly PhraseKey[]>;
