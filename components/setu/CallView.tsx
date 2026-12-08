@@ -78,7 +78,11 @@ export function CallView({ callId, sellerName = "You" }: { callId: string; selle
   }, [callId]);
 
   const count = data?.turns.length ?? 0;
-  useEffect(() => end.current?.scrollIntoView({ block: "nearest" }), [count]);
+  // Braces matter: newer browsers return a Promise from scrollIntoView, and an effect that
+  // returns one crashes React, which once ended a live app call (9 Dec 2026).
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "nearest" });
+  }, [count]);
 
   if (!data) return <section className={CARD}><p className="text-muted">Loading the call…</p><ErrorLine text={error} /></section>;
   const { call } = data;

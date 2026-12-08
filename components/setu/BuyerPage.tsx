@@ -10,6 +10,7 @@ import { Chip, PRIMARY, SECONDARY } from "../Icons";
 import { AppCallPanel } from "./AppCallPanel";
 import { languageName } from "./BuyersPage";
 import { CallView } from "./CallView";
+import { Contained } from "./Contained";
 import { CARD, ErrorLine, SetuShell } from "./SetuShell";
 
 export interface CallListItem {
@@ -141,7 +142,11 @@ export function BuyerPage({ buyerId }: { buyerId: string }) {
             onHangup={() => appCall.current?.hangup()}
           />
         )}
-        {active && <CallView key={active} callId={active} sellerName={seller?.name ?? "You"} />}
+        {active && (
+          <Contained key={active} label="The live transcript">
+            <CallView callId={active} sellerName={seller?.name ?? "You"} />
+          </Contained>
+        )}
         <section className={CARD}>
           <h2 className="font-display text-xl font-bold">Calls with {buyer?.name ?? "this buyer"}</h2>
           <CallList calls={calls} showBuyer={false} />
