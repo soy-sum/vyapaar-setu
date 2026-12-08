@@ -38,6 +38,21 @@ interface Mode {
 
 type TestKind = "echo" | "sarvam";
 
+/**
+ * The token on an audio-socket address: /media/<token> (what we hand Exotel), or the older
+ * /media?token=… form. null for any other path.
+ */
+export function mediaToken(url: URL): string | null {
+  if (url.pathname.startsWith("/media/")) {
+    try {
+      return decodeURIComponent(url.pathname.slice("/media/".length));
+    } catch {
+      return null;
+    }
+  }
+  return url.pathname === "/media" ? url.searchParams.get("token") : null;
+}
+
 /** Compares secrets without leaking their length or content through timing. */
 export function sameSecret(given: string | null | undefined, expected: string | undefined): boolean {
   if (!given || !expected) return false;
@@ -248,8 +263,15 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1_000_000 });
   server.on("upgrade", (req, socket, head) => {
     const url = new URL(req.url ?? "/", "http://local");
-    if (url.pathname !== "/media" || !sameSecret(url.searchParams.get("token"), token())) {
-      log.warn("media socket refused", { path: url.pathname });
+    const given = mediaToken(url);
+    if (given === null || !sameSecret(given, token())) {
+      // The shape of the address only, never the token itself, so a mismatch can be diagnosed.
+      log.warn("media socket refused", {
+        path: url.pathname.startsWith("/media/") ? `/media/<${url.pathname.length - 7} chars>` : url.pathname,
+        query: [...url.searchParams.keys()],
+        tokenLength: given?.length ?? null,
+        expectedLength: token()?.length ?? null,
+      });
       socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
       socket.destroy();
       return;

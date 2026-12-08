@@ -5,7 +5,7 @@ import { base64ToPcm, pcmToBase64 } from "../audio.js";
 import { maskPhone, missing, setting } from "../config.js";
 import { silentLog } from "../log.js";
 import type { LegEvent, LegRef } from "../telephony.js";
-import { ExotelAdapter, legEventFromStatus } from "./adapter.js";
+import { ExotelAdapter, indianNumber, legEventFromStatus } from "./adapter.js";
 import { parseInbound } from "./protocol.js";
 
 const ENV = {
@@ -60,6 +60,14 @@ describe("Exotel messages", () => {
     expect(parseInbound(JSON.stringify({ event: "media", media: {} }))).toBeNull();
   });
 
+  it("dial Indian numbers with +91", () => {
+    expect(indianNumber("9630632505")).toBe("+919630632505");
+    expect(indianNumber("09630632505")).toBe("+919630632505");
+    expect(indianNumber("919630632505")).toBe("+919630632505");
+    expect(indianNumber("+91 96306 32505")).toBe("+919630632505");
+    expect(indianNumber("+14155550100")).toBe("+14155550100");
+  });
+
   it("map status callbacks to leg events", () => {
     expect(legEventFromStatus("in-progress", "answered")).toBe("answered");
     expect(legEventFromStatus("completed", "terminal")).toBe("ended");
@@ -100,7 +108,7 @@ describe("ExotelAdapter", () => {
   it("answers the voicebot-url request with this call's wss address", async () => {
     const adapter = new ExotelAdapter(silentLog, ENV, dialFetch("CA9"));
     await adapter.dial("+919876543210", "buyer", "s7");
-    expect(adapter.voicebotUrl(new URLSearchParams({ CallSid: "CA9" }))).toEqual({ url: "wss://abc.trycloudflare.com/media?session=s7&leg=buyer&token=s3cret" });
+    expect(adapter.voicebotUrl(new URLSearchParams({ CallSid: "CA9" }))).toEqual({ url: "wss://abc.trycloudflare.com/media/s3cret?session=s7&leg=buyer" });
     // An unknown CallSid falls back to the only leg still waiting for audio.
     expect(adapter.voicebotUrl(new URLSearchParams({ CallSid: "other" }))?.url).toContain("session=s7");
   });
@@ -161,5 +169,47 @@ describe("ExotelAdapter", () => {
     adapter.statusCallback({ CallSid: "CA6", EventType: "terminal", Status: "completed" });
     adapter.statusCallback({ CallSid: "unknown", Status: "busy" });
     expect(events).toEqual(["answered", "no_answer"]);
+  });
+});
+
+describe("audio sockets Exotel opens in other ways", () => {
+  async function dialled() {
+    const adapter = new ExotelAdapter(silentLog, ENV, dialFetch("CA77"));
+    await adapter.dial("+919876543210", "seller", "s9");
+    const events: LegEvent[] = [];
+    adapter.onLegEvent((_r, e) => events.push(e));
+    return { adapter, events };
+  }
+
+  it("matches a socket without session details to its call by Exotel's call id", async () => {
+    const { adapter, events } = await dialled();
+    const socket = new FakeSocket();
+    expect(adapter.attachSocket(socket as unknown as WebSocket, "", "")).toBe(true);
+    socket.receive({ event: "connected" });
+    socket.receive({ event: "start", stream_sid: "ST", start: { call_sid: "CA77" } });
+    expect(events).toEqual(["connected"]);
+    adapter.sendAudio({ sessionId: "s9", leg: "seller" }, new Int16Array(10));
+    adapter.sendMark({ sessionId: "s9", leg: "seller" }, "m");
+    expect(socket.sent.map((s) => JSON.parse(s).event)).toEqual(["media", "mark"]);
+  });
+
+  it("or by the custom parameters Exotel passes on", async () => {
+    const { adapter, events } = await dialled();
+    const socket = new FakeSocket();
+    adapter.attachSocket(socket as unknown as WebSocket, "", "");
+    socket.receive({ event: "start", stream_sid: "ST", start: { call_sid: "other", custom_parameters: { session: "s9", leg: "seller" } } });
+    expect(events).toEqual(["connected"]);
+  });
+
+  it("closes a socket it cannot match, and ignores audio before the match", async () => {
+    const { adapter, events } = await dialled();
+    const socket = new FakeSocket();
+    let closed = false;
+    socket.close = () => { closed = true; };
+    adapter.attachSocket(socket as unknown as WebSocket, "", "");
+    socket.receive({ event: "media", media: { payload: "AAA=" } });
+    socket.receive({ event: "start", stream_sid: "ST", start: { call_sid: "nobody" } });
+    expect(closed).toBe(true);
+    expect(events).toEqual([]);
   });
 });

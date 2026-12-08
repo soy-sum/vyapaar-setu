@@ -28,6 +28,15 @@ interface LegState {
 
 type Fetch = typeof fetch;
 
+/** Exotel's examples use +91 numbers; a bare 10-digit Indian number gets +91. */
+export function indianNumber(phone: string): string {
+  const digits = phone.replace(/[^\d+]/g, "");
+  if (/^\d{10}$/.test(digits)) return `+91${digits}`;
+  if (/^0\d{10}$/.test(digits)) return `+91${digits.slice(1)}`;
+  if (/^91\d{10}$/.test(digits)) return `+${digits}`;
+  return digits;
+}
+
 /** Status callback values → our events. "answered" comes as an EventType. */
 export function legEventFromStatus(status: string | undefined, eventType: string | undefined): LegEvent | null {
   if (eventType === "answered") return "answered";
@@ -76,7 +85,7 @@ export class ExotelAdapter implements TelephonyAdapter {
     const s = requireSettings(EXOTEL_KEYS, this.env);
     const host = hostOnly(s.PUBLIC_HOST);
     const body = new URLSearchParams({
-      From: to,
+      From: indianNumber(to),
       CallerId: s.EXOPHONE,
       Url: `http://my.exotel.com/${s.EXOTEL_SID}/exoml/start_voice/${s.EXOTEL_APP_ID}`,
       CallType: "trans",
@@ -139,8 +148,11 @@ export class ExotelAdapter implements TelephonyAdapter {
       }
     }
     const { ref } = this.legs.get(key)!;
-    const params = new URLSearchParams({ session: ref.sessionId, leg: ref.leg, token: s.WEBHOOK_SECRET });
-    return { url: `wss://${hostOnly(s.PUBLIC_HOST)}/media?${params}` };
+    // The token goes in the path: Exotel adds its own query parameters to this address, and
+    // on the first real call (8 Dec 2026) a query-string token no longer matched.
+    const params = new URLSearchParams({ session: ref.sessionId, leg: ref.leg });
+    this.log.info("voicebot-url answered", { leg: key, callSid });
+    return { url: `wss://${hostOnly(s.PUBLIC_HOST)}/media/${encodeURIComponent(s.WEBHOOK_SECRET)}?${params}` };
   }
 
   /** POST /exotel/status. Accepts JSON or form fields. */
@@ -156,35 +168,70 @@ export class ExotelAdapter implements TelephonyAdapter {
     this.emit(state.ref, event);
   }
 
-  /** A WebSocket opened on /media?session=…&leg=…  (the token is checked by the server). */
+  /** Which leg a "start" message belongs to: our session and leg if Exotel passed them on, else its call id. */
+  private legFromStart(message: { callSid: string; customParameters: Record<string, string> }): LegState | undefined {
+    const { session, leg } = message.customParameters;
+    const byParams = session && leg ? this.legs.get(`${session}:${leg}`) : undefined;
+    const bySid = this.bySid.get(message.callSid);
+    return byParams ?? (bySid ? this.legs.get(bySid) : undefined);
+  }
+
+  /**
+   * A WebSocket opened on /media (the token is checked by the server). The session and leg
+   * normally come in the address; if Exotel dropped them, the socket is matched to its call
+   * by the call id or custom parameters in Exotel's first "start" message.
+   */
   attachSocket(socket: WebSocket, sessionId: string, leg: string): boolean {
-    const key = `${sessionId}:${leg}`;
-    const state = this.legs.get(key);
-    if (!state) {
-      this.log.warn("media socket for unknown leg", { leg: key });
+    let state = sessionId && leg ? this.legs.get(`${sessionId}:${leg}`) : undefined;
+    if (sessionId && leg && !state) {
+      this.log.warn("media socket for unknown leg", { leg: `${sessionId}:${leg}` });
       return false;
     }
-    state.socket = socket;
+    const bind = (found: LegState) => {
+      state = found;
+      found.socket = socket;
+    };
+    if (state) bind(state);
+    // Until it is matched, a socket may only say "connected" or "start".
+    const unmatched = setTimeout(() => {
+      if (!state) {
+        this.log.warn("media socket never matched to a call");
+        socket.close(1008, "unknown call");
+      }
+    }, 10_000);
     socket.on("message", (data, isBinary) => {
       if (isBinary) return;
       const message = parseInbound(data.toString());
       if (!message) return;
+      if (!state) {
+        if (message.event !== "start") return;
+        const found = this.legFromStart(message);
+        if (!found) {
+          this.log.warn("media socket for unknown call", { callSid: message.callSid, params: Object.keys(message.customParameters) });
+          socket.close(1008, "unknown call");
+          return;
+        }
+        bind(found);
+      }
+      const current = state!;
+      const key = refKey(current.ref);
       switch (message.event) {
         case "start":
-          state.streamSid = message.streamSid;
-          state.chunker = new OutgoingChunker((chunk) => this.sendRaw(state, mediaMessage(message.streamSid, chunk.toString("base64"))));
+          clearTimeout(unmatched);
+          current.streamSid = message.streamSid;
+          current.chunker = new OutgoingChunker((chunk) => this.sendRaw(current, mediaMessage(message.streamSid, chunk.toString("base64"))));
           this.log.info("stream start", { leg: key, callSid: message.callSid, sampleRate: message.sampleRate ?? "default" });
           if (message.sampleRate && message.sampleRate !== 8000) this.log.warn("unexpected sample rate; set 8000 in the Voicebot applet", { sampleRate: message.sampleRate });
-          this.emit(state.ref, "connected");
+          this.emit(current.ref, "connected");
           break;
         case "media":
-          for (const cb of this.audioCbs) cb(state.ref, base64ToPcm(message.payload));
+          for (const cb of this.audioCbs) cb(current.ref, base64ToPcm(message.payload));
           break;
         case "dtmf":
-          for (const cb of this.dtmfCbs) cb(state.ref, message.digit);
+          for (const cb of this.dtmfCbs) cb(current.ref, message.digit);
           break;
         case "mark":
-          for (const cb of this.markCbs) cb(state.ref, message.name);
+          for (const cb of this.markCbs) cb(current.ref, message.name);
           break;
         case "stop":
           this.log.info("stream stop", { leg: key, reason: message.reason });
@@ -192,6 +239,8 @@ export class ExotelAdapter implements TelephonyAdapter {
       }
     });
     socket.on("close", () => {
+      clearTimeout(unmatched);
+      if (!state) return;
       state.socket = undefined;
       if (!state.ended) {
         state.ended = true;

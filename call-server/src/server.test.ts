@@ -77,7 +77,7 @@ describe("echo call, end to end with a fake Exotel", () => {
     const res = await fetch(`${base}/test/call`, { method: "POST", headers: { "x-webhook-secret": "tok" }, body: JSON.stringify({ to: "+919876543210", mode: "echo" }) });
     const { sessionId } = (await res.json()) as { sessionId: string };
     const { url } = (await (await fetch(`${base}/exotel/voicebot-url?token=tok&CallSid=CA1`)).json()) as { url: string };
-    expect(url).toBe(`wss://x.example/media?session=${sessionId}&leg=seller&token=tok`);
+    expect(url).toBe(`wss://x.example/media/tok?session=${sessionId}&leg=seller`);
 
     const ws = new WebSocket(url.replace("wss://x.example", base.replace("http", "ws")));
     const received: { event: string; media?: { payload: string }; mark?: { name: string } }[] = [];
@@ -135,5 +135,28 @@ describe("POST /calls/start", () => {
     const summary = (await (await fetch(`${base}/calls/${id}`, { headers: { "x-webhook-secret": "tok" } })).json()) as { phase: string; seller: { name: string } };
     expect(summary).toMatchObject({ phase: "dialing_seller", seller: { name: "Soumya" } });
     expect((await fetch(`${base}/calls/${id}`)).status).toBe(403);
+  });
+});
+
+describe("audio socket token", () => {
+  it("is read from the path, survives parameters Exotel adds, and still accepts the old form", async () => {
+    const { mediaToken } = await import("./server.js");
+    const at = (path: string) => mediaToken(new URL(path, "http://local"));
+    expect(at("/media/abc123?session=s&leg=seller&CallSid=CA1&From=0999")).toBe("abc123");
+    expect(at("/media?token=abc123&session=s")).toBe("abc123");
+    expect(at("/media")).toBeNull();
+    expect(at("/other/abc123")).toBeNull();
+  });
+
+  it("lets a socket in on /media/<token>, with Exotel's parameters added", async () => {
+    const base = await start({ WEBHOOK_SECRET: "tok", PUBLIC_HOST: "x.example" });
+    const opened = await new Promise<string>((resolve) => {
+      const ws = new WebSocket(`${base.replace("http", "ws")}/media/tok?session=a&leg=seller&CallSid=CA1&Direction=outbound-dial`);
+      ws.on("unexpected-response", (_q, res) => resolve(String(res.statusCode)));
+      // Unknown session: the server lets it in, then closes it as an unknown call.
+      ws.on("close", (code) => resolve(`closed ${code}`));
+      ws.on("error", () => resolve("error"));
+    });
+    expect(opened).toBe("closed 1008");
   });
 });
