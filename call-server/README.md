@@ -121,8 +121,8 @@ Failures (SPEC 8):
 | Buyer refuses consent | Goodbye to buyer, seller is told |
 | Unclear speech (≥ 0.6 s of voice, empty transcript) | "Please say that again"; on a yes/no question the second miss adds "press 1 for yes, 2 for no". Line noise alone is ignored |
 | Figure not confidently understood | Read back to its speaker for yes/no first (M3) |
-| Interpreter slow | Waited for, not abandoned: after 4 s the speaker hears "still translating"; only after 10 s (`interpretTimeoutMs`) is the speaker asked to repeat. On 9 Dec 2026 Gemini took 5–8 s, and the old rule (give up at 5 s, ask again) turned slow turns into failed ones |
-| Interpreter or speech service failing | A real error is tried once more within the same 10 s; then "please say that again". Text-to-speech falls back from streaming to a single request |
+| Interpreter slow | The backup model (`INTERPRETER_BACKUP_MODEL`) starts at 2.5 s and the first valid answer wins; the speaker hears "still translating" at 2.5 s; only at 6 s (`interpretTimeoutMs`) is the speaker asked to repeat |
+| Interpreter or speech service failing | The default failing starts the backup at once; if every model fails, the turn is tried once more within the same 6 s, then "please say that again". Text-to-speech falls back from streaming to a single request |
 | One leg drops | The other is told; the record so far is kept; the call ends |
 | Server restarts | Both audio sockets close and Exotel ends the calls (history in Supabase comes with M5) |
 
@@ -186,6 +186,19 @@ app** (buyer page) makes the seller's browser her side of the call and phones on
   side is only listened to on her turn.
 - Later: send 16 kHz from the browser for better recognition; push-to-talk to end her turns
   without the silence wait.
+
+### Interpreter models (M6.0)
+
+`src/call/race.ts`: the default model (`INTERPRETER_MODEL`) is asked first; if it has not answered
+in 2.5 s, or fails, the backup (`INTERPRETER_BACKUP_MODEL`) is asked too, and the first valid answer
+is used. Valid = the prototype's `LlmProvider` returned it, so it parsed and passed the number and
+script checks; one that fails them is ignored. Each turn's log line says which model answered
+(`model`, `modelMs`, `raced`). Other providers: `anthropic:<model>` or `openai:<model>`, each with
+its own key; a missing key is named, never guessed.
+
+Benchmark: `npm run llm:bench -- [rounds] [models…]` runs 20 saved turns (`bench/turns.ts`: the demo
+deal with known answers, plus real phone transcripts) through each model with the real prompt and
+deal context, and times Bulbul's first audio. Results go to `bench/results/`.
 
 ## Security
 

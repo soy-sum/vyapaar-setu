@@ -112,7 +112,15 @@ describe("POST /calls/start", () => {
     expect((await post(base, { ...body, seller: { ...body.seller, language: "fr-FR" } })).status).toBe(400);
     const res = await post(base, body);
     expect(res.status).toBe(503);
-    expect(((await res.json()) as { missing: string[] }).missing).toEqual(["SARVAM_API_KEY", "GEMINI_API_KEY"]);
+    expect(((await res.json()) as { missing: string[] }).missing).toEqual(["SARVAM_API_KEY"]);
+    // With Sarvam set, the interpreter's key is named next: the default model's provider.
+    const withSarvam = await start({ ...env, SARVAM_API_KEY: "s" });
+    const next = await post(withSarvam, body);
+    expect(next.status).toBe(503);
+    expect(((await next.json()) as { missing: string[] }).missing).toEqual(["GEMINI_API_KEY"]);
+    // And a backup from another provider needs that provider's key.
+    const backup = await start({ ...env, SARVAM_API_KEY: "s", GEMINI_API_KEY: "g", INTERPRETER_BACKUP_MODEL: "anthropic:claude-haiku-5-5" });
+    expect(((await (await post(backup, body)).json()) as { missing: string[] }).missing).toEqual(["ANTHROPIC_API_KEY"]);
   });
 
   it("rings the seller first and reports the call", async () => {

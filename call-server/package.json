@@ -11,7 +11,8 @@
     "sarvam:check": "tsx scripts/sarvam-check.ts",
     "deal": "tsx scripts/deal.ts",
     "deal:check": "tsx scripts/deal-check.ts",
-    "quotation:check": "tsx scripts/quotation-check.ts"
+    "quotation:check": "tsx scripts/quotation-check.ts",
+    "llm:bench": "tsx scripts/llm-bench.ts"
   },
   "type": "module",
   "dependencies": {

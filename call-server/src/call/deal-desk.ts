@@ -23,6 +23,8 @@ export { digitAnswer, yesNo };
 
 export interface Interpreter {
   extract(input: ExtractInput): Promise<Extraction>;
+  /** Which model answered the last turn, when there is a choice of models (race.ts). */
+  lastAnswer?(): { model: string; ms: number; raced: boolean } | null;
 }
 
 // ---- Yes and no ----------------------------------------------------------------------

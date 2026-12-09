@@ -29,12 +29,12 @@ export interface SessionDeps {
   /** The seller's own floor prices; the catalogue's are used for anything missing. Seller only. */
   floors?: Floors;
   /**
-   * How long one turn may take to interpret before the speaker is asked to repeat. A slow answer
-   * is waited for, not abandoned: on 9 Dec 2026 Gemini took 5–8 s, and giving up at 5 s and
-   * asking again turned slow turns into failed ones. Default 10 s.
+   * The last-resort deadline for interpreting one turn, after which the speaker is asked to
+   * repeat (SPEC 14.9, agreed 10 Dec: 6 s). Slowness is handled before that by the backup model
+   * (race.ts), which starts at 2.5 s; only a real error is tried again. Default 6 s.
    */
   interpretTimeoutMs?: number;
-  /** After this long, the speaker hears "still translating". Default 4 s. */
+  /** After this long, the speaker hears "still translating" (SPEC 14.9: 2.5 s). Default 2.5 s. */
   stillWorkingAfterMs?: number;
   /** If Exotel never confirms a mark, we carry on this long after the audio should have ended. */
   markGraceMs?: number;
@@ -303,10 +303,10 @@ export class CallSession {
       this.timer.mark("transcript");
     }
     this.deps.log.info("turn heard", { session: this.id, turn: turnId, speaker, text, digit });
-    const budget = this.deps.interpretTimeoutMs ?? 10_000;
+    const budget = this.deps.interpretTimeoutMs ?? 6000;
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(new Error("TIMEOUT")), budget);
-    const reassure = digit ? null : setTimeout(() => this.dispatch({ type: "still_working", turnId }), this.deps.stillWorkingAfterMs ?? 4000);
+    const reassure = digit ? null : setTimeout(() => this.dispatch({ type: "still_working", turnId }), this.deps.stillWorkingAfterMs ?? 2500);
     const stop = () => {
       clearTimeout(deadline);
       if (reassure) clearTimeout(reassure);
@@ -319,10 +319,13 @@ export class CallSession {
         const result = await Promise.race([this.desk.handle(speaker, text, digit, controller.signal), timedOut]);
         stop();
         this.timer.mark("translation");
+        const answered = this.deps.interpreter.lastAnswer?.() ?? null;
         this.deps.log.info("turn result", {
           session: this.id,
           turn: turnId,
           deal: this.desk.deal.phase,
+          // Which model answered this turn, how fast, and whether the backup was asked too.
+          ...(answered && !digit ? { model: answered.model, modelMs: answered.ms, raced: answered.raced } : {}),
           // Private lines are logged by kind only.
           outputs: result.outputs.map((o) => (o.private ? `${o.leg}: [private]` : `${o.leg}: ${"text" in o ? o.text : o.phrase}`)),
         });

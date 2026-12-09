@@ -18,6 +18,7 @@ import { CallSession, type Person } from "./call/session.js";
 import { SarvamSpeech, type Speech } from "./call/speech.js";
 import { LlmProvider } from "@/lib/providers/llm";
 import type { Interpreter } from "./call/deal-desk.js";
+import { modelsFromEnv, RacingInterpreter } from "./call/race.js";
 import { CallRecorder, loadParties, StartError } from "./calls.js";
 import { BrowserLegs, TelephonyRouter } from "./browser/legs.js";
 import { isOpen } from "./call/coordinator.js";
@@ -230,10 +231,19 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         }
         if (!seller || !buyer) return json(res, 400, { error: "BAD_PARTIES", hint: "send { buyerId }, or seller and buyer each with name, phone and a language code such as hi-IN" });
         requireSettings(EXOTEL_KEYS, env);
-        const keys = requireSettings([...(options.speech ? [] : SARVAM_KEYS), ...(options.interpreter ? [] : ["GEMINI_API_KEY"])], env);
+        const keys = requireSettings([...(options.speech ? [] : SARVAM_KEYS)], env);
         speech ??= new SarvamSpeech(keys.SARVAM_API_KEY, log);
-        // The prototype's interpreter: translation plus deal terms, checked against the transcript.
-        const interpreter = options.interpreter ?? new LlmProvider({ provider: "gemini", apiKey: keys.GEMINI_API_KEY, model: setting("GEMINI_MODEL", env) ?? "gemini-3.5-flash-lite" });
+        // The prototype's interpreter (translation plus deal terms, checked against the transcript),
+        // as a race: the default model, then the backup if the default is slow or fails.
+        const interpreter = options.interpreter ?? (() => {
+          const { primary, backup } = modelsFromEnv(env);
+          return new RacingInterpreter(
+            { name: primary.model, interpreter: new LlmProvider(primary) },
+            backup ? { name: backup.model, interpreter: new LlmProvider(backup) } : null,
+            log,
+            Number(setting("INTERPRETER_BACKUP_AFTER_MS", env)) || 2500,
+          );
+        })();
         const whatsapp = options.whatsapp === undefined ? (whatsAppConfig(env) ? new WhatsApp(whatsAppConfig(env)!, log) : null) : options.whatsapp;
         const id = randomUUID().slice(0, 8);
         // With a database, the call gets a row first, and every line is saved as it happens.
