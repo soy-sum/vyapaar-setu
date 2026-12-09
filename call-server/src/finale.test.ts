@@ -1,8 +1,8 @@
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Db, DbError, dbConfig, floorsFrom, type DealCallRow, type Product, type TurnRow } from "@/lib/finale/db";
+import { Db, DbError, dbConfig, floorsFrom, type CallRow, type DealRow, type DocumentRow, type Product, type TurnRow } from "@/lib/finale/db";
 import { CallSession } from "./call/session.js";
-import { CallRecorder, callStatus, finalStatus } from "./calls.js";
+import { CallRecorder, callStatus, dealForCall, finalStatus, newDealTitle, titleFromTerms } from "./calls.js";
 import { silentLog } from "./log.js";
 import { deliverQuotation, quotationNumber } from "./quotation/send.js";
 import { WhatsApp, waNumber, type WhatsAppConfig } from "./quotation/whatsapp.js";
@@ -66,21 +66,26 @@ describe("call status", () => {
 /** An in-memory stand-in for Supabase. */
 class FakeDb {
   turns: Omit<TurnRow, "id" | "created_at">[] = [];
-  updates: Partial<DealCallRow>[] = [];
+  updates: Partial<CallRow>[] = [];
+  dealUpdates: Partial<DealRow>[] = [];
+  documents: Partial<DocumentRow>[] = [];
   buyerUpdates: unknown[] = [];
   uploads: { path: string; bytes: Uint8Array }[] = [];
   async addTurn(row: Omit<TurnRow, "id" | "created_at">) { this.turns.push(row); return null; }
-  async updateCall(_id: string, patch: Partial<DealCallRow>) { this.updates.push(patch); return patch as DealCallRow; }
+  async updateCall(_id: string, patch: Partial<CallRow>) { this.updates.push(patch); return patch as CallRow; }
+  async updateDeal(_id: string, patch: Partial<DealRow>) { this.dealUpdates.push(patch); return patch as DealRow; }
+  async addDocument(row: Partial<DocumentRow>) { this.documents.push(row); return row as DocumentRow; }
   async updateBuyer(_id: string, patch: unknown) { this.buyerUpdates.push(patch); return patch; }
   async upload(path: string, bytes: Uint8Array) { this.uploads.push({ path, bytes }); }
 }
 
-const ROW = { id: "11111111-2222-3333-4444-555555555555" } as DealCallRow;
+const ROW = { id: "11111111-2222-3333-4444-555555555555", deal_id: "deal-1" } as CallRow;
+const DEAL = { id: "deal-1", status: "drafting", title: "Abhinav · 10 Dec" } as DealRow;
 
 describe("CallRecorder", () => {
   it("saves each record line in order, shared and seller-only, and the status as it changes", async () => {
     const db = new FakeDb();
-    const recorder = new CallRecorder(db as unknown as Db, ROW, silentLog);
+    const recorder = new CallRecorder(db as unknown as Db, ROW, DEAL, silentLog);
     const hooks = recorder.hooks();
     hooks.record!({ seq: 1, speaker: "buyer", visibility: "shared", lang: "bn-IN", original: "ক", translated: "क", translatedLang: "hi-IN", at: "" });
     hooks.record!({ seq: 2, speaker: "agent1", visibility: "seller_only", lang: "hi-IN", original: "न्यूनतम", translated: null, translatedLang: null, at: "" });
@@ -100,7 +105,7 @@ describe("CallRecorder", () => {
       db.turns.push(row);
       return null;
     };
-    const hooks = new CallRecorder(db as unknown as Db, ROW, silentLog).hooks();
+    const hooks = new CallRecorder(db as unknown as Db, ROW, DEAL, silentLog).hooks();
     hooks.record!({ seq: 1, speaker: "seller", visibility: "shared", lang: "hi-IN", original: "a", translated: null, translatedLang: null, at: "" });
     hooks.record!({ seq: 2, speaker: "seller", visibility: "shared", lang: "hi-IN", original: "b", translated: null, translatedLang: null, at: "" });
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -204,9 +209,11 @@ describe("POST /calls/start with a buyer id", () => {
     expect(await res.json()).toEqual({ error: "KEY_NOT_SET", missing: ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"] });
   });
 
-  it("loads both people and the seller's floors, and creates the call's row", async () => {
+  it("loads both people and the seller's floors, starts a new deal, and creates the call's row", async () => {
     const created: unknown[] = [];
+    const deals: unknown[] = [];
     const db = {
+      createDeal: async (row: object) => (deals.push(row), { id: "deal-1", status: "drafting", ...row }),
       seller: async () => ({ id: "s", name: "Soumya", phone: "+919800000001", language: "hi-IN" }),
       buyer: async () => ({ id: "b1", seller_id: "00000000-0000-4000-8000-000000000001", name: "Abhinav", phone: "+919800000002", language: "bn-IN" }),
       products: async () => [product({ floor_price_paise: 145000 })],
@@ -216,9 +223,10 @@ describe("POST /calls/start with a buyer id", () => {
     };
     const { post, sessions } = await start(db);
     const res = await post({ buyerId: "b1" });
-    const body = (await res.json()) as { id: string; callId: string };
-    expect(body.callId).toBe("call-1");
-    expect(created).toEqual([{ seller_id: "00000000-0000-4000-8000-000000000001", buyer_id: "b1", session_id: body.id, status: "dialing_seller" }]);
+    const body = (await res.json()) as { id: string; callId: string; dealId: string };
+    expect(body).toMatchObject({ callId: "call-1", dealId: "deal-1" });
+    expect(deals).toEqual([{ seller_id: "00000000-0000-4000-8000-000000000001", buyer_id: "b1", title: expect.stringMatching(/^Abhinav · \d{1,2} \w{3}$/) }]);
+    expect(created).toEqual([{ deal_id: "deal-1", seller_id: "00000000-0000-4000-8000-000000000001", buyer_id: "b1", path: "phone", session_id: body.id, status: "dialing_seller" }]);
     const session = sessions.get(body.id) as CallSession;
     expect(session.desk.deal.floors).toEqual({ "E6013-2.5": { per_box: 1450 } });
     expect(session.buyer).toMatchObject({ name: "Abhinav", language: "bn-IN" });
@@ -234,5 +242,69 @@ describe("POST /calls/start with a buyer id", () => {
     const res = await post({ buyerId: "b1" });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "SELLER_PHONE_NOT_SET" });
+  });
+});
+
+/** A finished call's summary, as CallSession.summary() gives it. */
+function finished(consent: boolean, lines: unknown[] = [], creditDays: number | null = null) {
+  return {
+    summary: () => ({ buyer: { consent, language: "bn-IN" }, deal: { phase: "negotiating", lines, terms: { creditDays, freightPaidBy: null, deliveryDays: null, gst: null }, totals: null } }),
+  } as unknown as CallSession;
+}
+
+describe("deals (M6.1)", () => {
+  const line = { product: "E6013", sizeMm: 2.5, quantity: { amount: 50, unit: "box" }, price: { amount: 1480, unit: "per_box" } };
+
+  it("a call's end saves the deal's terms, credit days and a title from its first product", async () => {
+    const db = new FakeDb();
+    await new CallRecorder(db as unknown as Db, ROW, DEAL, silentLog).finish(finished(true, [line], 30), "buyer_hung_up", null, "b1");
+    expect(db.updates[0]).toMatchObject({ status: "not_confirmed", end_reason: "buyer_hung_up" });
+    expect(db.dealUpdates).toEqual([{ terms: expect.objectContaining({ lines: [line] }), credit_days: 30, title: "E6013 2.5 mm · 50 box" }]);
+    expect(db.buyerUpdates).toEqual([{ language: "bn-IN", language_confirmed: true }]);
+  });
+
+  it("a call where nothing was agreed leaves the deal alone", async () => {
+    const db = new FakeDb();
+    await new CallRecorder(db as unknown as Db, ROW, DEAL, silentLog).finish(finished(false), "buyer_no_answer", null, "b1");
+    expect(db.dealUpdates).toEqual([]);
+  });
+
+  it("both saying yes moves the deal to agreed on call, only by the status rules", async () => {
+    const db = new FakeDb();
+    db.upload = async () => {};
+    const session = { ...finished(true, [line], 30), seller: { name: "S", phone: "", language: "hi-IN" }, buyer: { name: "B", phone: "", language: "bn-IN" }, desk: { deal: await confirmedDeal() } } as unknown as CallSession;
+    await new CallRecorder(db as unknown as Db, ROW, DEAL, silentLog).finish(session, "confirmed", null, "b1");
+    expect(db.dealUpdates[0]).toMatchObject({ status: "agreed_on_call" });
+    // The M5 quotation becomes one document per copy, until M6.4 replaces it.
+    expect(db.documents.map((d) => [d.kind, d.recipient, d.lang])).toEqual([["quotation", "seller", "hi-IN"], ["quotation", "buyer", "bn-IN"]]);
+    // A deal already past drafting is not moved back by another yes.
+    const later = new FakeDb();
+    later.upload = async () => {};
+    await new CallRecorder(later as unknown as Db, ROW, { ...DEAL, status: "summary_sent" } as DealRow, silentLog).finish(session, "confirmed", null, "b1");
+    expect(later.dealUpdates[0]).not.toHaveProperty("status");
+  });
+
+  it("titles deals by product, or by buyer and date until a product is agreed", () => {
+    expect(titleFromTerms({ lines: [line, line] })).toBe("E6013 2.5 mm · 50 box + 1 more");
+    expect(titleFromTerms({ lines: [{ product: null, sizeMm: null, quantity: null }] })).toBeNull();
+    expect(newDealTitle("Ram", new Date("2026-12-10T06:00:00Z"))).toBe("Ram · 10 Dec");
+  });
+
+  it("a call continues an open deal, refuses a closed or someone else's, or starts a new one", async () => {
+    const deal = (status: string, buyer = "b1") => ({ id: "d1", seller_id: "s", buyer_id: buyer, status, title: "t" });
+    const calls: string[] = [];
+    const db = (existing: unknown) => ({
+      deal: async () => existing,
+      updateDeal: async (_id: string, patch: object) => (calls.push(JSON.stringify(patch)), { ...(existing as object), ...patch }),
+      createDeal: async (row: object) => ({ id: "new", status: "drafting", ...row }),
+    }) as unknown as Db;
+    const input = { sellerId: "s", buyerId: "b1", buyerName: "Ram" };
+    expect((await dealForCall(db(null), input)).id).toBe("new");
+    expect((await dealForCall(db(deal("summary_sent")), { ...input, dealId: "d1" })).status).toBe("drafting");
+    expect(calls).toEqual(['{"status":"drafting"}']);
+    expect((await dealForCall(db(deal("drafting")), { ...input, dealId: "d1" })).id).toBe("d1");
+    await expect(dealForCall(db(deal("order_confirmed")), { ...input, dealId: "d1" })).rejects.toMatchObject({ code: "DEAL_CLOSED" });
+    await expect(dealForCall(db(deal("drafting", "other")), { ...input, dealId: "d1" })).rejects.toMatchObject({ code: "DEAL_NOT_FOUND" });
+    await expect(dealForCall(db(null), { ...input, dealId: "gone" })).rejects.toMatchObject({ code: "DEAL_NOT_FOUND" });
   });
 });

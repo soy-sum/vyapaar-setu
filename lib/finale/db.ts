@@ -5,6 +5,7 @@
 import { CATALOGUE } from "@/lib/catalogue";
 import type { Floors } from "@/lib/deal/types";
 import { isLanguageCode, type LanguageCode } from "@/lib/languages";
+import type { DealStatus } from "./deal-status";
 
 /** The one seller of the demo (seed.sql). Kept as a column everywhere so login can come later. */
 export const DEMO_SELLER_ID = "00000000-0000-4000-8000-000000000001";
@@ -22,17 +23,51 @@ export interface Product {
   list_price_paise: number | null;
   created_at: string;
 }
-export interface DealCallRow {
+/** One negotiation with a buyer (SPEC 14.2). It may take several calls. */
+export interface DealRow {
   id: string;
   seller_id: string;
   buyer_id: string;
+  title: string;
+  status: DealStatus;
+  /** The terms as the deal engine left them (final terms, totals); never floor prices. */
+  terms: unknown;
+  still_to_agree: unknown;
+  credit_days: number | null;
+  bill_date: string | null;
+  due_date: string | null;
+  paid_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+/** One phone (or app) call on a deal. Was deal_calls, which stays in the database untouched. */
+export interface CallRow {
+  id: string;
+  deal_id: string;
+  seller_id: string;
+  buyer_id: string;
+  path: "phone" | "app" | null;
   session_id: string | null;
   status: string;
   end_reason: string | null;
-  final_terms: unknown;
-  quotation: unknown;
   started_at: string;
   ended_at: string | null;
+}
+/** A summary or bill sent for a deal, per language. 'quotation' is the M5 PDF, until M6.4 replaces it. */
+export interface DocumentRow {
+  id: string;
+  deal_id: string;
+  kind: "summary" | "proforma" | "estimate" | "quotation";
+  version: number;
+  recipient: "seller" | "buyer" | null;
+  lang: string | null;
+  text: string | null;
+  pdf_path: string | null;
+  sent_at: string | null;
+  wa_message_id: string | null;
+  buyer_reply: "confirm" | "change" | null;
+  replied_at: string | null;
+  created_at: string;
 }
 export interface TurnRow {
   id: number;
@@ -154,20 +189,45 @@ export class Db {
     return this.request<null>(`products?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
   }
 
+  // ---- Deals ----
+
+  createDeal(row: Pick<DealRow, "seller_id" | "buyer_id" | "title"> & Partial<Pick<DealRow, "status">>) {
+    return this.insert<DealRow>("deals", row);
+  }
+  updateDeal(id: string, patch: Partial<Omit<DealRow, "id" | "created_at" | "updated_at">>) {
+    return this.update<DealRow>("deals", id, patch);
+  }
+  deal(id: string) {
+    return this.one<DealRow>(`deals?id=eq.${encodeURIComponent(id)}&select=*`);
+  }
+  deals(sellerId = DEMO_SELLER_ID, buyerId?: string) {
+    const buyer = buyerId ? `&buyer_id=eq.${encodeURIComponent(buyerId)}` : "";
+    return this.request<DealRow[]>(`deals?seller_id=eq.${encodeURIComponent(sellerId)}${buyer}&select=*&order=updated_at.desc&limit=100`);
+  }
+
   // ---- Calls and turns ----
 
-  createCall(row: Pick<DealCallRow, "seller_id" | "buyer_id" | "session_id" | "status">) {
-    return this.insert<DealCallRow>("deal_calls", row);
+  createCall(row: Pick<CallRow, "deal_id" | "seller_id" | "buyer_id" | "path" | "session_id" | "status">) {
+    return this.insert<CallRow>("calls", row);
   }
-  updateCall(id: string, patch: Partial<Omit<DealCallRow, "id">>) {
-    return this.update<DealCallRow>("deal_calls", id, patch);
+  updateCall(id: string, patch: Partial<Omit<CallRow, "id" | "deal_id">>) {
+    return this.update<CallRow>("calls", id, patch);
   }
   calls(sellerId = DEMO_SELLER_ID, buyerId?: string) {
     const buyer = buyerId ? `&buyer_id=eq.${encodeURIComponent(buyerId)}` : "";
-    return this.request<DealCallRow[]>(`deal_calls?seller_id=eq.${encodeURIComponent(sellerId)}${buyer}&select=*&order=started_at.desc&limit=50`);
+    return this.request<CallRow[]>(`calls?seller_id=eq.${encodeURIComponent(sellerId)}${buyer}&select=*&order=started_at.desc&limit=50`);
   }
   call(id: string) {
-    return this.one<DealCallRow>(`deal_calls?id=eq.${encodeURIComponent(id)}&select=*`);
+    return this.one<CallRow>(`calls?id=eq.${encodeURIComponent(id)}&select=*`);
+  }
+
+  // ---- Documents ----
+
+  addDocument(row: Omit<DocumentRow, "id" | "created_at" | "buyer_reply" | "replied_at"> & Partial<Pick<DocumentRow, "buyer_reply" | "replied_at">>) {
+    return this.insert<DocumentRow>("documents", row);
+  }
+  documents(dealId: string) {
+    return this.request<DocumentRow[]>(`documents?deal_id=eq.${encodeURIComponent(dealId)}&select=*&order=created_at.asc`);
   }
   addTurn(row: Omit<TurnRow, "id" | "created_at">) {
     return this.request<null>("turns", { method: "POST", body: row, prefer: "return=minimal" });

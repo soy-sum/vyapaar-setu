@@ -187,6 +187,20 @@ app** (buyer page) makes the seller's browser her side of the call and phones on
 - Later: send 16 kHz from the browser for better recognition; push-to-talk to end her turns
   without the silence wait.
 
+### Deals (M6.1)
+
+A buyer has many deals; a deal has one or more calls (`calls`, which replaces `deal_calls`) and
+documents (summary, bill; for now the M5 quotation PDFs, kind `quotation`). Migration
+`supabase/migrations/20261210000000_deals.sql` is additive: each old `deal_calls` row became one deal +
+one call with the same id, turns now point at `calls`, and `deal_calls` is kept untouched. Undo:
+`supabase/down/20261210000000_deals.down.sql` (copies newer calls back first, so nothing is lost).
+
+`POST /calls/start { buyerId, dealId?, mode? }`: with `dealId` the call continues that deal (if its
+status allows; a confirmed order refuses with `DEAL_CLOSED`), otherwise a new deal starts. The deal's
+status only moves through `lib/finale/deal-status.ts` (drafting → agreed_on_call → summary_sent →
+changes_asked / order_confirmed → bill_sent → paid). At the end of a call the deal takes the terms,
+credit days and a title from its first product ("E6013 2.5 mm · 50 box").
+
 ### Interpreter models (M6.0)
 
 `src/call/race.ts`: the default model (`INTERPRETER_MODEL`) is asked first; if it has not answered

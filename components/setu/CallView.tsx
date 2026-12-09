@@ -5,12 +5,12 @@ import { formatINR } from "@/lib/deal/format";
 import { renderTerm, renderValue } from "@/lib/deal/lines";
 import type { FieldValue, Price, Quantity } from "@/lib/deal/types";
 import { api, END_TEXT, isFinished, problem, STATUS_TEXT } from "@/lib/finale/client";
-import type { DealCallRow, TurnRow } from "@/lib/finale/db";
+import type { CallRow, TurnRow } from "@/lib/finale/db";
 import { Chip, FileIcon, LockIcon } from "../Icons";
 import { CARD, ErrorLine } from "./SetuShell";
 
 interface CallData {
-  call: DealCallRow & { buyer: { id: string; name: string; language: string } | null };
+  call: CallRow & { final_terms: unknown; quotation: unknown; buyer: { id: string; name: string; language: string } | null };
   turns: TurnRow[];
   links: Record<string, string>;
 }
@@ -33,6 +33,7 @@ const statusTone = (status: string) => (status === "confirmed" ? "good" : status
 const WA_TEXT: Record<string, string> = {
   WHATSAPP_NOT_SET: "WhatsApp not set",
   NO_PHONE: "no phone number",
+  NOT_SENT: "WhatsApp not set or not delivered",
 };
 
 function waStatus(result: { ok: boolean; error?: string } | undefined) {

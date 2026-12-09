@@ -19,7 +19,7 @@ import { SarvamSpeech, type Speech } from "./call/speech.js";
 import { LlmProvider } from "@/lib/providers/llm";
 import type { Interpreter } from "./call/deal-desk.js";
 import { modelsFromEnv, RacingInterpreter } from "./call/race.js";
-import { CallRecorder, loadParties, StartError } from "./calls.js";
+import { CallRecorder, dealForCall, loadParties, StartError } from "./calls.js";
 import { BrowserLegs, TelephonyRouter } from "./browser/legs.js";
 import { isOpen } from "./call/coordinator.js";
 import type { SessionHooks } from "./call/session.js";
@@ -213,7 +213,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         return json(res, 200, { sessionId, callId, mode: kind });
       }
       if (req.method === "POST" && url.pathname === "/calls/start") {
-        const body = JSON.parse((await readBody(req)) || "{}") as { seller?: unknown; buyer?: unknown; buyerId?: unknown; mode?: unknown };
+        const body = JSON.parse((await readBody(req)) || "{}") as { seller?: unknown; buyer?: unknown; buyerId?: unknown; mode?: unknown; dealId?: unknown };
         // "app": the seller talks in her browser and only the buyer is phoned.
         const app = body.mode === "app";
         const db = options.db === undefined ? (dbConfig(env) ? new Db(dbConfig(env)!) : null) : options.db;
@@ -247,9 +247,13 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         const whatsapp = options.whatsapp === undefined ? (whatsAppConfig(env) ? new WhatsApp(whatsAppConfig(env)!, log) : null) : options.whatsapp;
         const id = randomUUID().slice(0, 8);
         // With a database, the call gets a row first, and every line is saved as it happens.
-        const recorder = db && buyerId
-          ? new CallRecorder(db, await db.createCall({ seller_id: DEMO_SELLER_ID, buyer_id: buyerId, session_id: id, status: "dialing_seller" }), log)
-          : null;
+        // The call belongs to a deal: the one asked for (continued), or a new one (SPEC 14.2).
+        let recorder: CallRecorder | null = null;
+        if (db && buyerId) {
+          const deal = await dealForCall(db, { sellerId: DEMO_SELLER_ID, buyerId, buyerName: buyer.name, dealId: typeof body.dealId === "string" ? body.dealId : undefined });
+          const call = await db.createCall({ deal_id: deal.id, seller_id: DEMO_SELLER_ID, buyer_id: buyerId, path: app ? "app" : "phone", session_id: id, status: "dialing_seller" });
+          recorder = new CallRecorder(db, call, deal, log);
+        }
         const joinToken = app ? browser.register(id) : null;
         const saved = recorder?.hooks();
         const hooks: SessionHooks = {
@@ -275,7 +279,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         });
         session.start();
         const join = joinToken ? `wss://${hostOnly(setting("PUBLIC_HOST", env)!)}/browser/${joinToken}` : null;
-        return json(res, 200, { id, callId: recorder?.row.id ?? null, phase: session.state.phase, mode: app ? "app" : "phone", join });
+        return json(res, 200, { id, callId: recorder?.row.id ?? null, dealId: recorder?.deal.id ?? null, phase: session.state.phase, mode: app ? "app" : "phone", join });
       }
       const callMatch = /^\/calls\/([\w-]+)$/.exec(url.pathname);
       if (req.method === "GET" && callMatch) {
@@ -286,7 +290,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
     } catch (error) {
       if (error instanceof KeyNotSetError) return json(res, 503, { error: "KEY_NOT_SET", missing: error.names });
       if (error instanceof ExotelError) return json(res, 502, { error: error.code, status: error.status });
-      if (error instanceof StartError) return json(res, error.code === "BUYER_NOT_FOUND" ? 404 : 400, { error: error.code });
+      if (error instanceof StartError) return json(res, { BUYER_NOT_FOUND: 404, DEAL_NOT_FOUND: 404, DEAL_CLOSED: 409, SELLER_PHONE_NOT_SET: 400 }[error.code], { error: error.code });
       if (error instanceof DbError) return json(res, error.code === "NOT_FOUND" ? 404 : 502, { error: error.code });
       log.warn("request failed", { path: url.pathname, error: String((error as Error).message ?? error) });
       return json(res, 500, { error: "SERVER_ERROR" });

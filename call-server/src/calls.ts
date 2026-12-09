@@ -1,7 +1,9 @@
-// Starting a deal call from the app (M5): seller, buyer and catalogue come from Supabase,
-// every record line is saved as it happens, and a confirmed deal is quoted on WhatsApp.
+// Starting a deal call from the app: seller, buyer and catalogue come from Supabase; the call
+// belongs to a deal (new, or continued); every record line is saved as it happens; the deal
+// takes the terms and, when both said yes, the status "agreed on call" (SPEC 14.2-14.3).
 
-import { Db, DEMO_SELLER_ID, floorsFrom, type DealCallRow } from "@/lib/finale/db";
+import { Db, DEMO_SELLER_ID, floorsFrom, type CallRow, type DealRow } from "@/lib/finale/db";
+import { nextDealStatus } from "@/lib/finale/deal-status";
 import type { Floors } from "@/lib/deal/types";
 import type { Phase } from "./call/coordinator.js";
 import type { RecordEntry } from "./call/deal-desk.js";
@@ -11,7 +13,7 @@ import { deliverQuotation } from "./quotation/send.js";
 import type { WhatsApp } from "./quotation/whatsapp.js";
 
 export class StartError extends Error {
-  constructor(readonly code: "SELLER_PHONE_NOT_SET" | "BUYER_NOT_FOUND") {
+  constructor(readonly code: "SELLER_PHONE_NOT_SET" | "BUYER_NOT_FOUND" | "DEAL_NOT_FOUND" | "DEAL_CLOSED") {
     super(code);
   }
 }
@@ -64,7 +66,7 @@ export class CallRecorder {
   private chain: Promise<unknown> = Promise.resolve();
   private status = "";
 
-  constructor(private readonly db: Db, readonly row: DealCallRow, private readonly log: Log) {}
+  constructor(private readonly db: Db, readonly row: CallRow, readonly deal: DealRow, private readonly log: Log) {}
 
   private queue(what: string, write: () => Promise<unknown>) {
     this.chain = this.chain.then(write).catch((error) => this.log.warn("save failed", { what, callId: this.row.id, error: String((error as Error).message ?? error) }));
@@ -96,17 +98,33 @@ export class CallRecorder {
     };
   }
 
-  /** At the end: status, reason and final terms; the buyer's confirmed language; the quotation. */
+  /**
+   * At the end: the call's status and reason; the deal's terms, credit days, title and status
+   * (agreed on call only through nextDealStatus); the buyer's confirmed language; the quotation.
+   */
   finish(session: CallSession, reason: string, whatsapp: WhatsApp | null, buyerId: string): Promise<unknown> {
     const summary = session.summary();
     void this.queue("end", () =>
       this.db.updateCall(this.row.id, {
         status: finalStatus(reason, summary.buyer.consent),
         end_reason: reason,
-        final_terms: summary.deal,
         ended_at: new Date().toISOString(),
       }),
     );
+    const terms = summary.deal;
+    const agreed = reason === "confirmed" ? nextDealStatus(this.deal.status, "agreed_on_call") : null;
+    const title = titleFromTerms(terms);
+    // A call where nothing was said leaves the deal as it was.
+    if (terms.lines.length > 0 || agreed) {
+      void this.queue("deal", () =>
+        this.db.updateDeal(this.deal.id, {
+          terms,
+          credit_days: terms.terms.creditDays,
+          ...(title ? { title } : {}),
+          ...(agreed ? { status: agreed } : {}),
+        }),
+      );
+    }
     if (summary.buyer.consent) {
       void this.queue("buyer language", () => this.db.updateBuyer(buyerId, { language: summary.buyer.language, language_confirmed: true }));
     }
@@ -120,9 +138,50 @@ export class CallRecorder {
           whatsapp,
           log: this.log,
         });
-        await this.db.updateCall(this.row.id, { quotation });
+        // One document per copy, until M6.4 replaces this with the summary and the bill.
+        for (const leg of ["seller", "buyer"] as const) {
+          const sent = quotation.whatsapp[leg];
+          await this.db.addDocument({
+            deal_id: this.deal.id,
+            kind: "quotation",
+            version: 1,
+            recipient: leg,
+            lang: (leg === "seller" ? session.seller : session.buyer).language,
+            text: quotation.number,
+            pdf_path: quotation.files[leg] ?? null,
+            sent_at: sent.ok ? new Date().toISOString() : null,
+            wa_message_id: sent.ok ? sent.messageId : null,
+          });
+        }
       });
     }
     return this.chain;
   }
+}
+
+/** "E6013 2.5 mm · 50 box", from the deal's first line; null if no product was agreed. */
+export function titleFromTerms(terms: { lines: { product: string | null; sizeMm: number | null; quantity: { amount: number; unit: string | null } | null }[] }): string | null {
+  const [first, ...rest] = terms.lines;
+  if (!first?.product) return null;
+  const label = [first.product, first.sizeMm ? `${first.sizeMm} mm` : null].filter(Boolean).join(" ");
+  const quantity = first.quantity ? ` · ${first.quantity.amount.toLocaleString("en-IN")} ${first.quantity.unit ?? ""}`.trimEnd() : "";
+  return `${label}${quantity}${rest.length ? ` + ${rest.length} more` : ""}`;
+}
+
+/** A new deal's title until its terms name a product: "Ram · 10 Dec". */
+export function newDealTitle(buyerName: string, at = new Date()): string {
+  return `${buyerName} · ${new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }).format(at)}`;
+}
+
+/**
+ * The deal a call belongs to: the one asked for (if it may still take a call), or a new one.
+ * Continuing moves the deal back to drafting, by the status rules.
+ */
+export async function dealForCall(db: Db, input: { sellerId: string; buyerId: string; buyerName: string; dealId?: string }): Promise<DealRow> {
+  if (!input.dealId) return db.createDeal({ seller_id: input.sellerId, buyer_id: input.buyerId, title: newDealTitle(input.buyerName) });
+  const deal = await db.deal(input.dealId).catch(() => null);
+  if (!deal || deal.seller_id !== input.sellerId || deal.buyer_id !== input.buyerId) throw new StartError("DEAL_NOT_FOUND");
+  const next = nextDealStatus(deal.status, "call_started");
+  if (!next) throw new StartError("DEAL_CLOSED");
+  return next === deal.status ? deal : db.updateDeal(deal.id, { status: next });
 }

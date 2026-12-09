@@ -5,21 +5,42 @@ export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string }> };
 
 /**
- * One call for the seller's app: its row, turns after ?after=seq (for the live view), and
- * short-lived links to the quotation PDFs. Seller-only notes are included and marked: this
- * is the seller's own app.
+ * One call for the seller's app: the call, its deal, turns after ?after=seq (for the live view),
+ * and short-lived links to the quotation PDFs. Seller-only notes are included and marked: this
+ * is the seller's own app. The shape stays as before M6.1 (final_terms, quotation on the call),
+ * now read from the deal and its documents.
  */
 export async function GET(request: Request, { params }: Context) {
   const { id } = await params;
   const after = Number(new URL(request.url).searchParams.get("after")) || 0;
   return withDb(request, async (db) => {
     const call = await db.call(id);
-    const [turns, buyer] = await Promise.all([db.turns(id, after), db.buyer(call.buyer_id).catch(() => null)]);
-    const quotation = call.quotation as { files?: Record<string, string> } | null;
+    const [turns, buyer, deal, documents] = await Promise.all([
+      db.turns(id, after),
+      db.buyer(call.buyer_id).catch(() => null),
+      db.deal(call.deal_id),
+      db.documents(call.deal_id),
+    ]);
+    const copies = documents.filter((d) => d.kind === "quotation");
     const links: Record<string, string> = {};
-    for (const [leg, path] of Object.entries(quotation?.files ?? {})) {
-      links[leg] = await db.signedUrl(path, 3600).catch(() => "");
+    for (const copy of copies) {
+      if (copy.recipient && copy.pdf_path) links[copy.recipient] = await db.signedUrl(copy.pdf_path, 3600).catch(() => "");
     }
-    return { call: { ...call, buyer: buyer ? { id: buyer.id, name: buyer.name, language: buyer.language } : null }, turns, links };
+    const sent = (leg: "seller" | "buyer") => {
+      const copy = copies.findLast((d) => d.recipient === leg);
+      return copy?.sent_at ? { ok: true } : { ok: false, error: "NOT_SENT" };
+    };
+    const totals = (deal.terms as { totals?: { total?: number } } | null)?.totals;
+    return {
+      call: {
+        ...call,
+        final_terms: deal.terms,
+        quotation: copies.length ? { number: copies[0].text, total: totals?.total ?? null, whatsapp: { seller: sent("seller"), buyer: sent("buyer") } } : null,
+        deal: { id: deal.id, title: deal.title, status: deal.status },
+        buyer: buyer ? { id: buyer.id, name: buyer.name, language: buyer.language } : null,
+      },
+      turns,
+      links,
+    };
   });
 }
