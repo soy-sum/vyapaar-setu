@@ -68,15 +68,18 @@ class FakeDb {
   turns: Omit<TurnRow, "id" | "created_at">[] = [];
   updates: Partial<CallRow>[] = [];
   dealUpdates: Partial<DealRow>[] = [];
-  documents: Partial<DocumentRow>[] = [];
+  docs: Partial<DocumentRow>[] = [];
   buyerUpdates: unknown[] = [];
   uploads: { path: string; bytes: Uint8Array }[] = [];
   async addTurn(row: Omit<TurnRow, "id" | "created_at">) { this.turns.push(row); return null; }
   async updateCall(_id: string, patch: Partial<CallRow>) { this.updates.push(patch); return patch as CallRow; }
   async updateDeal(_id: string, patch: Partial<DealRow>) { this.dealUpdates.push(patch); return patch as DealRow; }
-  async addDocument(row: Partial<DocumentRow>) { this.documents.push(row); return row as DocumentRow; }
+  async addDocument(row: Partial<DocumentRow>) { this.docs.push(row); return { id: `doc-${this.docs.length}`, ...row } as DocumentRow; }
+  async documents() { return this.docs as DocumentRow[]; }
   async updateBuyer(_id: string, patch: unknown) { this.buyerUpdates.push(patch); return patch; }
   async upload(path: string, bytes: Uint8Array) { this.uploads.push({ path, bytes }); }
+  async deal(id: string) { return { ...DEAL, id, ...Object.assign({}, ...this.dealUpdates) } as DealRow; }
+  async updateDocument(_id: string, patch: Partial<DocumentRow>) { return patch as DocumentRow; }
 }
 
 const ROW = { id: "11111111-2222-3333-4444-555555555555", deal_id: "deal-1" } as CallRow;
@@ -287,8 +290,9 @@ describe("deals (M6.1)", () => {
     const session = { ...finished(true, [line], 30), seller: { name: "S", phone: "", language: "hi-IN" }, buyer: { name: "B", phone: "", language: "bn-IN" }, desk: { deal: await confirmedDeal() } } as unknown as CallSession;
     await new CallRecorder(db as unknown as Db, ROW, DEAL, silentLog).finish(session, "confirmed", null, "b1");
     expect(db.dealUpdates[0]).toMatchObject({ status: "agreed_on_call" });
-    // The M5 quotation becomes one document per copy, until M6.4 replaces it.
-    expect(db.documents.map((d) => [d.kind, d.recipient, d.lang])).toEqual([["quotation", "seller", "hi-IN"], ["quotation", "buyer", "bn-IN"]]);
+    // M6.4: a WhatsApp summary for each side (no PDF until the bill).
+    expect(db.docs.map((d) => [d.kind, d.recipient, d.lang])).toEqual([["summary", "buyer", "bn-IN"], ["summary", "seller", "hi-IN"]]);
+    expect(db.docs[0].text).toMatch(/অর্ডার পাকা করুন/);
     // A deal already past drafting is not moved back by another yes.
     const later = new FakeDb();
     later.upload = async () => {};

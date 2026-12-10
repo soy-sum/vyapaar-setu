@@ -78,3 +78,17 @@ export const END_TEXT: Record<string, string> = {
 };
 
 export const isFinished = (status: string) => ["confirmed", "not_confirmed", "ended"].includes(status);
+
+/** Deal statuses in plain words (SPEC-phone-calls 14.3), with a chip tone each. */
+export const DEAL_STATUS_TEXT: Record<string, { text: string; tone: "heard" | "attention" | "good" | "neutral" | "bad" }> = {
+  drafting: { text: "Being agreed", tone: "heard" },
+  agreed_on_call: { text: "Agreed on call", tone: "good" },
+  summary_sent: { text: "Summary sent", tone: "heard" },
+  changes_asked: { text: "Change asked", tone: "attention" },
+  order_confirmed: { text: "Order confirmed", tone: "good" },
+  bill_sent: { text: "Bill sent", tone: "heard" },
+  paid: { text: "Paid", tone: "neutral" },
+};
+
+/** "10 Dec 2026", for dates stored as YYYY-MM-DD. */
+export const dayText = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });

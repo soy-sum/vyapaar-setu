@@ -78,6 +78,51 @@ export class WhatsApp {
     return { messaging_product: "whatsapp", recipient_type: "individual", to: waNumber(to), type: "document", document: { ...document, caption } };
   }
 
+  /** A plain text message (inside the 24-hour window). */
+  sendText(to: string, text: string): Promise<SendResult> {
+    return this.post(to, { messaging_product: "whatsapp", recipient_type: "individual", to: waNumber(to), type: "text", text: { body: text.slice(0, 4096) } }, "text");
+  }
+
+  /**
+   * Text with up to three reply buttons (SPEC 14.7: Confirm order / Change something). Each button
+   * id comes back in the webhook when tapped. Titles are cut to WhatsApp's 20 characters.
+   */
+  sendButtons(to: string, text: string, buttons: { id: string; title: string }[]): Promise<SendResult> {
+    return this.post(to, {
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: waNumber(to),
+      type: "interactive",
+      interactive: {
+        type: "button",
+        body: { text: text.slice(0, 1024) },
+        action: { buttons: buttons.slice(0, 3).map((b) => ({ type: "reply", reply: { id: b.id.slice(0, 256), title: [...b.title].slice(0, 20).join("") } })) },
+      },
+    }, "buttons");
+  }
+
+  private async post(to: string, body: unknown, what: string): Promise<SendResult> {
+    try {
+      const response = await this.fetchImpl(this.url("messages"), {
+        method: "POST",
+        headers: { Authorization: `Bearer ${this.config.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(15_000),
+      });
+      const json = (await response.json().catch(() => null)) as { messages?: { id: string }[]; error?: { code?: number; message?: string } } | null;
+      if (!response.ok || !json?.messages?.[0]) {
+        const code = json?.error?.code;
+        this.log.warn("whatsapp send failed", { to: maskPhone(to), what, status: response.status, code, detail: `${json?.error?.message ?? ""}${code === 131047 ? " (outside the 24-hour window)" : ""}` });
+        return { ok: false, error: `WA_SEND_${response.status}${code ? `_${code}` : ""}` };
+      }
+      this.log.info("whatsapp sent", { to: maskPhone(to), what });
+      return { ok: true, messageId: json.messages[0].id };
+    } catch (error) {
+      this.log.warn("whatsapp failed", { to: maskPhone(to), what, error: String((error as Error).message ?? error) });
+      return { ok: false, error: String((error as Error).message ?? "WA_FAILED") };
+    }
+  }
+
   async sendPdf(to: string, pdf: Buffer, filename: string, caption: string): Promise<SendResult> {
     try {
       const mediaId = await this.upload(pdf, filename);

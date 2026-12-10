@@ -9,6 +9,11 @@
 //   GET  /calls/:id              a deal call's phase and shared record (token required)
 //   POST /calls/:id/confirm      the seller tapped Confirm at the read-back (token required)
 //   POST /calls/:id/skip         the seller skipped a required term: { term } (token required)
+//   GET  /whatsapp/webhook       Meta checks the webhook (hub.verify_token = WHATSAPP_VERIFY_TOKEN)
+//   POST /whatsapp/webhook       the buyer's button taps (signed with WHATSAPP_APP_SECRET)
+//   POST /deals/:id/bill/preview the draft bill as a PDF: { kind?, billDate?, note?, lang? } (token required)
+//   POST /deals/:id/bill         send the bill: { kind?, billDate?, note? } (token required)
+//   POST /deals/:id/remind       a payment reminder to the buyer on WhatsApp (token required)
 //   WS   /browser/<join token>   app-to-phone: the seller's browser is her side of the call
 //   WS   /media                  the call's audio, both ways                 (token required)
 
@@ -30,6 +35,10 @@ import type { SessionHooks } from "./call/session.js";
 import { Db, dbConfig, DbError, DEMO_SELLER_ID } from "@/lib/finale/db";
 import type { Floors, TermName } from "@/lib/deal/types";
 import { deliverQuotation } from "./quotation/send.js";
+import { billPdf } from "./quotation/pdf.js";
+import { DealActionError, draftBill, remind, sendBill, type BillOptions } from "./deals/bill.js";
+import type { BillKind } from "@/lib/finale/bill";
+import { buttonReplies, handleReply, validSignature } from "./deals/replies.js";
 import { WhatsApp, whatsAppConfig } from "./quotation/whatsapp.js";
 import { EXOTEL_KEYS, hostOnly, KeyNotSetError, maskPhone, missing, requireSettings, SARVAM_KEYS, setting } from "./config.js";
 import { ExotelAdapter, ExotelError } from "./exotel/adapter.js";
@@ -185,6 +194,43 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
   }
 
   const token = () => setting("WEBHOOK_SECRET", env);
+  const database = () => (options.db === undefined ? (dbConfig(env) ? new Db(dbConfig(env)!) : null) : options.db);
+  const whatsappClient = () => (options.whatsapp === undefined ? (whatsAppConfig(env) ? new WhatsApp(whatsAppConfig(env)!, log) : null) : options.whatsapp);
+
+  /**
+   * Meta's webhook (SPEC 14.7, step 2). GET: the one-time check with our verify token. POST:
+   * button taps, accepted only with a valid signature; answered at once, handled after.
+   */
+  async function whatsappWebhook(req: IncomingMessage, res: ServerResponse, url: URL) {
+    if (req.method === "GET") {
+      const verify = setting("WHATSAPP_VERIFY_TOKEN", env);
+      if (!verify) return json(res, 503, { error: "KEY_NOT_SET", missing: ["WHATSAPP_VERIFY_TOKEN"] });
+      if (url.searchParams.get("hub.mode") !== "subscribe" || !sameSecret(url.searchParams.get("hub.verify_token"), verify)) return json(res, 403, { error: "FORBIDDEN" });
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      return res.end(url.searchParams.get("hub.challenge") ?? "");
+    }
+    if (req.method !== "POST") return json(res, 405, { error: "METHOD" });
+    const secret = setting("WHATSAPP_APP_SECRET", env);
+    if (!secret) return json(res, 503, { error: "KEY_NOT_SET", missing: ["WHATSAPP_APP_SECRET"] });
+    const raw = await readBody(req, 1_000_000);
+    if (!validSignature(raw, req.headers["x-hub-signature-256"]?.toString(), secret)) {
+      log.warn("whatsapp webhook: bad signature");
+      return json(res, 401, { error: "BAD_SIGNATURE" });
+    }
+    json(res, 200, { ok: true });
+    const db = database();
+    let body: unknown = null;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const replies = buttonReplies(body);
+    if (!db || replies.length === 0) return;
+    for (const reply of replies) {
+      await handleReply({ db, whatsapp: whatsappClient(), reply, log }).catch((error) => log.warn("whatsapp reply failed", { error: String((error as Error).message ?? error) }));
+    }
+  }
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://local");
@@ -192,7 +238,8 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
       if (req.method === "GET" && url.pathname === "/health") {
         return json(res, 200, { ok: true, missing: { exotel: missing(EXOTEL_KEYS, env), sarvam: missing(SARVAM_KEYS, env) }, activeLegs: modes.size });
       }
-      if (url.pathname.startsWith("/exotel/") || url.pathname.startsWith("/test/") || url.pathname.startsWith("/calls")) {
+      if (url.pathname === "/whatsapp/webhook") return await whatsappWebhook(req, res, url);
+      if (url.pathname.startsWith("/exotel/") || url.pathname.startsWith("/test/") || url.pathname.startsWith("/calls") || url.pathname.startsWith("/deals/")) {
         if (!token()) return json(res, 503, { error: "KEY_NOT_SET", missing: ["WEBHOOK_SECRET"] });
         const given = url.searchParams.get("token") ?? req.headers["x-webhook-secret"]?.toString();
         if (!sameSecret(given, token())) return json(res, 403, { error: "FORBIDDEN" });
@@ -295,6 +342,27 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         const join = joinToken ? `wss://${hostOnly(setting("PUBLIC_HOST", env)!)}/browser/${joinToken}` : null;
         return json(res, 200, { id, callId: recorder?.row.id ?? null, dealId: recorder?.deal.id ?? null, phase: session.state.phase, mode: app ? "app" : "phone", join });
       }
+      const dealMatch = /^\/deals\/([\w-]+)\/(bill\/preview|bill|remind)$/.exec(url.pathname);
+      if (req.method === "POST" && dealMatch) {
+        const db = database();
+        if (!db) return json(res, 503, { error: "KEY_NOT_SET", missing: ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"] });
+        const body = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
+        const options: BillOptions = {
+          ...(body.kind === "proforma" || body.kind === "estimate" ? { kind: body.kind as BillKind } : {}),
+          ...(typeof body.billDate === "string" ? { billDate: body.billDate } : {}),
+          ...(typeof body.note === "string" ? { note: body.note } : {}),
+        };
+        const [, dealId, action] = dealMatch;
+        if (action === "bill/preview") {
+          const { bill, languages } = await draftBill(db, dealId, options);
+          const language = typeof body.lang === "string" && isLanguageCode(body.lang) ? body.lang : languages.seller;
+          const pdf = await billPdf(bill, language);
+          res.writeHead(200, { "Content-Type": "application/pdf", "Cache-Control": "no-store", "Content-Disposition": `inline; filename="${bill.number}.pdf"` });
+          return res.end(pdf);
+        }
+        if (action === "bill") return json(res, 200, await sendBill({ db, whatsapp: whatsappClient(), dealId, options, log }));
+        return json(res, 200, await remind({ db, whatsapp: whatsappClient(), dealId, log }));
+      }
       const tapMatch = /^\/calls\/([\w-]+)\/(confirm|skip)$/.exec(url.pathname);
       if (req.method === "POST" && tapMatch) {
         const session = sessions.get(tapMatch[1]);
@@ -318,6 +386,8 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
       if (error instanceof ExotelError) return json(res, 502, { error: error.code, status: error.status });
       if (error instanceof StartError) return json(res, { BUYER_NOT_FOUND: 404, DEAL_NOT_FOUND: 404, DEAL_CLOSED: 409, SELLER_PHONE_NOT_SET: 400 }[error.code], { error: error.code });
       if (error instanceof DbError) return json(res, error.code === "NOT_FOUND" ? 404 : 502, { error: error.code });
+      if (error instanceof DealActionError) return json(res, 409, { error: error.code });
+      if (error instanceof SyntaxError) return json(res, 400, { error: "BAD_JSON" });
       log.warn("request failed", { path: url.pathname, error: String((error as Error).message ?? error) });
       return json(res, 500, { error: "SERVER_ERROR" });
     }

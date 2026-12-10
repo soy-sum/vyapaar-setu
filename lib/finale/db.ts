@@ -194,7 +194,7 @@ export class Db {
   seller(id = DEMO_SELLER_ID) {
     return this.one<Seller>(`sellers?id=eq.${encodeURIComponent(id)}&select=*`);
   }
-  updateSeller(patch: Partial<Pick<Seller, "name" | "phone" | "language" | "state" | "city">>, id = DEMO_SELLER_ID) {
+  updateSeller(patch: Partial<Omit<Seller, "id" | "created_at">>, id = DEMO_SELLER_ID) {
     return this.update<Seller>("sellers", id, patch);
   }
   buyers(sellerId = DEMO_SELLER_ID) {
@@ -206,7 +206,7 @@ export class Db {
   addBuyer(row: Pick<Buyer, "name" | "phone" | "language"> & Partial<Pick<Buyer, "city" | "state">>, sellerId = DEMO_SELLER_ID) {
     return this.insert<Buyer>("buyers", { ...row, seller_id: sellerId });
   }
-  updateBuyer(id: string, patch: Partial<Pick<Buyer, "name" | "phone" | "language" | "language_confirmed" | "city" | "state">>) {
+  updateBuyer(id: string, patch: Partial<Pick<Buyer, "name" | "phone" | "language" | "language_confirmed" | "city" | "state" | "company">>) {
     return this.update<Buyer>("buyers", id, patch);
   }
   products(sellerId = DEMO_SELLER_ID) {
@@ -261,6 +261,12 @@ export class Db {
   }
   documents(dealId: string) {
     return this.request<DocumentRow[]>(`documents?deal_id=eq.${encodeURIComponent(dealId)}&select=*&order=created_at.asc`);
+  }
+  document(id: string) {
+    return this.one<DocumentRow>(`documents?id=eq.${encodeURIComponent(id)}&select=*`);
+  }
+  updateDocument(id: string, patch: Partial<Pick<DocumentRow, "sent_at" | "wa_message_id" | "buyer_reply" | "replied_at" | "pdf_path">>) {
+    return this.update<DocumentRow>("documents", id, patch);
   }
   addTurn(row: Omit<TurnRow, "id" | "created_at">) {
     return this.request<null>("turns", { method: "POST", body: row, prefer: "return=minimal" });

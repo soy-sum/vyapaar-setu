@@ -17,6 +17,8 @@ import { formatINR } from "@/lib/deal/format";
 import { renderPacking, renderSum, renderTerm } from "@/lib/deal/lines";
 import type { Quotation } from "@/lib/deal/quotation";
 import { LABELS } from "@/lib/i18n/labels";
+import { MESSAGES } from "@/lib/i18n/messages";
+import type { Bill } from "@/lib/finale/bill";
 import { fill } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
 
@@ -61,9 +63,9 @@ export interface QuotationMeta {
   buyerName: string;
 }
 
-export function quotationPdf(quotation: Quotation, language: LanguageCode, meta: QuotationMeta): Promise<Buffer> {
-  const labels = LABELS[language];
-  const doc = new PDFDocument({ size: "A4", margin: 48, info: { Title: `${labels.quotation} ${meta.number}`, Producer: "Vyapaar Setu" } });
+/** An A4 document in one language, with text that switches font by script (see above). */
+export function pdfWriter(language: LanguageCode, title: string) {
+  const doc = new PDFDocument({ size: "A4", margin: 48, info: { Title: title, Producer: "Vyapaar Setu" } });
   for (const [name, file] of Object.entries(FONTS)) doc.registerFont(name, file);
   const chunks: Buffer[] = [];
   doc.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -111,6 +113,13 @@ export function quotationPdf(quotation: Quotation, language: LanguageCode, meta:
     doc.x = 48;
   };
 
+  return { doc, write, rule, row, width, done };
+}
+
+export function quotationPdf(quotation: Quotation, language: LanguageCode, meta: QuotationMeta): Promise<Buffer> {
+  const labels = LABELS[language];
+  const { doc, write, rule, row, width, done } = pdfWriter(language, `${labels.quotation} ${meta.number}`);
+
   const date = new Intl.DateTimeFormat(`${language}-u-nu-latn`, { day: "numeric", month: "long", year: "numeric" }).format(quotation.confirmedAt);
   write(`${labels.quotation} ${meta.number}`, { size: 20, bold: true });
   write(date, { color: "#555555" });
@@ -140,6 +149,66 @@ export function quotationPdf(quotation: Quotation, language: LanguageCode, meta:
   doc.moveDown(0.8);
   const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(quotation.confirmedAt);
   write(fill(labels.confirmedAt, { time }), { color: "#555555", size: 10, x: 48, width });
+  write("Vyapaar Setu", { color: "#999999", size: 9, x: 48, width });
+  doc.end();
+  return done;
+}
+
+/**
+ * The bill (SPEC 14.7): a proforma invoice with GSTIN, HSN and the tax split, or an estimate.
+ * Built only from lib/finale/bill.ts, in one person's language.
+ */
+export function billPdf(bill: Bill, language: LanguageCode): Promise<Buffer> {
+  const m = MESSAGES[language].bill;
+  const kind = bill.kind === "proforma" ? m.proforma : m.estimate;
+  const { doc, write, rule, row, width, done } = pdfWriter(language, `${kind} ${bill.number}`);
+  const day = (iso: string) => new Intl.DateTimeFormat(`${language}-u-nu-latn`, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${iso}T00:00:00Z`));
+  const place = (city: string | null, state: string | null) => [city, state].filter(Boolean).join(", ");
+
+  write(`${kind}`, { size: 20, bold: true });
+  write(`${m.number} ${bill.number} · ${m.date} ${day(bill.billDate)}`, { color: "#555555" });
+  if (bill.dueDate) write(`${m.due}: ${day(bill.dueDate)}`, { bold: true });
+  doc.moveDown(0.6);
+  write(`${m.seller}: ${bill.seller.business ?? bill.seller.name}`, { bold: true });
+  if (place(bill.seller.city, bill.seller.state)) write(place(bill.seller.city, bill.seller.state), { color: "#444444" });
+  if (bill.kind === "proforma" && bill.seller.gstin) write(`GSTIN: ${bill.seller.gstin}`, { color: "#444444" });
+  if (bill.seller.certifications) write(bill.seller.certifications, { color: "#666666", size: 10 });
+  doc.moveDown(0.4);
+  write(`${m.buyer}: ${bill.buyer.company ?? bill.buyer.name}`, { bold: true });
+  if (place(bill.buyer.city, bill.buyer.state)) write(place(bill.buyer.city, bill.buyer.state), { color: "#444444" });
+  rule();
+
+  for (const line of bill.lines) {
+    const hsn = bill.kind === "proforma" && line.hsn ? ` · HSN ${line.hsn}` : "";
+    row(`${line.label}${hsn}`, formatINR(line.amount), { bold: true });
+    write(renderSum(line.quantity, line.price, line.boxKg, language), { color: "#444444", x: 48, width });
+    doc.moveDown(0.4);
+  }
+  rule();
+  const rate = bill.gstRate;
+  row(m.taxable, formatINR(bill.taxable));
+  if (bill.gst.igst !== undefined) row(`IGST${rate !== null ? ` ${rate}%` : ""}`, formatINR(bill.gst.igst));
+  if (bill.gst.cgst !== undefined) row(`CGST${rate !== null ? ` ${rate / 2}%` : ""}`, formatINR(bill.gst.cgst));
+  if (bill.gst.sgst !== undefined) row(`SGST${rate !== null ? ` ${rate / 2}%` : ""}`, formatINR(bill.gst.sgst));
+  if (bill.gst.gst !== undefined) row(`GST${rate !== null ? ` ${rate}%` : ""}`, formatINR(bill.gst.gst));
+  doc.moveDown(0.2);
+  row(m.total, formatINR(bill.total), { bold: true, size: 15 });
+  rule();
+
+  const payment = bill.payment.terms === "advance" || bill.payment.terms === "on_delivery"
+    ? renderTerm("paymentTerms", bill.payment.terms, language)
+    : bill.payment.creditDays !== null ? renderTerm("creditDays", bill.payment.creditDays, language) : null;
+  if (payment) write(`${m.payment}: ${payment}`, { x: 48, width });
+  if (bill.delivery.days !== null) {
+    const delivery = renderTerm("deliveryDays", bill.delivery.days, language);
+    // The term's own words already say "delivery" and "freight", so no label before them.
+    write(bill.delivery.place ? `${delivery}, ${bill.delivery.place}` : delivery, { x: 48, width });
+  }
+  if (bill.freightPaidBy) write(renderTerm("freightPaidBy", bill.freightPaidBy, language), { x: 48, width });
+  write(fill(m.valid, { days: String(bill.validityDays) }), { x: 48, width });
+  if (bill.note) write(`${m.note}: ${bill.note}`, { x: 48, width });
+  doc.moveDown(0.8);
+  if (bill.kind === "estimate") write(m.notTaxInvoice, { color: "#555555", size: 10, x: 48, width });
   write("Vyapaar Setu", { color: "#999999", size: 9, x: 48, width });
   doc.end();
   return done;

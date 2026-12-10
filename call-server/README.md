@@ -214,6 +214,36 @@ Benchmark: `npm run llm:bench -- [rounds] [models…]` runs 20 saved turns (`ben
 deal with known answers, plus real phone transcripts) through each model with the real prompt and
 deal context, and times Bulbul's first audio. Results go to `bench/results/`.
 
+## WhatsApp: summary, buyer's taps, bill (M6.4)
+
+When a call ends with terms to state, Setu sends the buyer a WhatsApp deal summary in his language
+with two buttons, **Confirm order** and **Change something**, and the seller a copy in hers. A tap
+comes back to `POST /whatsapp/webhook` and moves the deal (only by `lib/finale/deal-status.ts`).
+After Confirm order the seller reviews the bill in the app and sends it as a PDF.
+
+Setup, once:
+
+1. In `call-server/.env`: `WHATSAPP_VERIFY_TOKEN` (any string you choose) and `WHATSAPP_APP_SECRET`
+   (Meta app > App settings > Basic > App secret). Restart the call server.
+2. Meta app > WhatsApp > Configuration > Webhook: callback URL `https://<PUBLIC_HOST>/whatsapp/webhook`,
+   the same verify token; then subscribe to the **messages** field. With a quick tunnel, the URL
+   changes when the tunnel restarts: update it here too (as for Exotel).
+3. For a test: both phones send any message to the business number first (the 24-hour window),
+   and the buyer's number is on the test number's recipient list.
+
+Without these, summaries are still saved on the deal (the app shows "not sent"), and the seller can
+tap **"<buyer> confirmed another way"** to move on to the bill.
+
+Templates for real use (outside the 24-hour window each needs Meta's approval, category Utility):
+
+- `deal_summary` (body, buttons Quick reply "Confirm order", "Change something"):
+  "Deal summary from {{1}}: {{2}}. Total {{3}}. Tap Confirm order, or Change something."
+- `order_confirmed_seller`: "{{1}} confirmed the order: {{2}}. Review and send the bill in Setu."
+- `bill_document` (header: document): "{{1}} {{2}} from {{3}}."
+- `payment_reminder`: "Namaste {{1}}, a gentle reminder from {{2}}: {{3}} for bill {{4}} was due on {{5}}. Thank you."
+
+Each needs its own copy per language (hi, bn, pa, mr, kn, en); the texts are in `lib/i18n/messages.ts`.
+
 ## Security
 
 - Keys live only in `call-server/.env` (ignored by git) or the host's environment settings.

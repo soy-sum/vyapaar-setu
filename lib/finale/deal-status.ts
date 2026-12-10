@@ -15,6 +15,11 @@ export type DealEvent =
   | "buyer_confirmed"
   /** The buyer tapped Change something. */
   | "buyer_asked_change"
+  /**
+   * The seller marks the order confirmed because the buyer confirmed another way (a call, a
+   * message), e.g. while WhatsApp is not set up. The deal records that it was the seller.
+   */
+  | "seller_marked_confirmed"
   /** The seller reviewed and sent the proforma invoice or estimate. */
   | "bill_sent"
   /** The seller tapped Mark paid. */
@@ -28,6 +33,7 @@ const MOVES: Record<DealEvent, { from: readonly DealStatus[]; to: DealStatus }> 
   // The buyer may answer an earlier summary even after asking for a change.
   buyer_confirmed: { from: ["summary_sent", "changes_asked"], to: "order_confirmed" },
   buyer_asked_change: { from: ["summary_sent"], to: "changes_asked" },
+  seller_marked_confirmed: { from: ["agreed_on_call", "summary_sent", "changes_asked"], to: "order_confirmed" },
   // A corrected bill may be sent again.
   bill_sent: { from: ["order_confirmed", "bill_sent"], to: "bill_sent" },
   marked_paid: { from: ["order_confirmed", "bill_sent"], to: "paid" },

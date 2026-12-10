@@ -14,7 +14,7 @@ import type { CallSession, LiveView, Person, SessionHooks } from "./call/session
 import type { CardEvent } from "@/lib/deal/card";
 import { catalogueFor } from "@/lib/deal/pricing";
 import type { Log } from "./log.js";
-import { deliverQuotation } from "./quotation/send.js";
+import { sendSummary } from "./deals/summary.js";
 import type { WhatsApp } from "./quotation/whatsapp.js";
 
 export class StartError extends Error {
@@ -174,7 +174,7 @@ export class CallRecorder {
 
   /**
    * At the end: the call's status and reason; the deal's terms, credit days, title and status
-   * (agreed on call only through nextDealStatus); the buyer's confirmed language; the quotation.
+   * (agreed on call only through nextDealStatus); the buyer's confirmed language; the summary.
    */
   finish(session: CallSession, reason: string, whatsapp: WhatsApp | null, buyerId: string): Promise<unknown> {
     const summary = session.summary();
@@ -204,31 +204,21 @@ export class CallRecorder {
     if (summary.buyer.consent) {
       void this.queue("buyer language", () => this.db.updateBuyer(buyerId, { language: summary.buyer.language, language_confirmed: true }));
     }
-    if (reason === "confirmed") {
-      void this.queue("quotation", async () => {
-        const quotation = await deliverQuotation({
-          deal: session.desk.deal,
-          callId: this.row.id,
-          people: { seller: session.seller, buyer: session.buyer },
+    // SPEC 14.7: the WhatsApp deal summary (text, with Confirm order / Change something), also
+    // when the call ended without a yes but with terms to state ("let me think"). No PDF now:
+    // the bill comes after the buyer confirms.
+    if (summary.buyer.consent && terms.lines.length > 0) {
+      void this.queue("summary", async () => {
+        const current = await this.db.deal(this.deal.id);
+        await sendSummary({
           db: this.db,
+          deal: current,
+          state: session.desk.deal,
+          people: { seller: session.seller, buyer: session.buyer },
+          agreed: reason === "confirmed",
           whatsapp,
           log: this.log,
         });
-        // One document per copy, until M6.4 replaces this with the summary and the bill.
-        for (const leg of ["seller", "buyer"] as const) {
-          const sent = quotation.whatsapp[leg];
-          await this.db.addDocument({
-            deal_id: this.deal.id,
-            kind: "quotation",
-            version: 1,
-            recipient: leg,
-            lang: (leg === "seller" ? session.seller : session.buyer).language,
-            text: quotation.number,
-            pdf_path: quotation.files[leg] ?? null,
-            sent_at: sent.ok ? new Date().toISOString() : null,
-            wa_message_id: sent.ok ? sent.messageId : null,
-          });
-        }
       });
     }
     return this.chain;

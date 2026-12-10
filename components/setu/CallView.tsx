@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { formatINR } from "@/lib/deal/format";
 import { renderTerm, renderValue } from "@/lib/deal/lines";
@@ -12,7 +13,7 @@ import { QuotationCard, type LiveData } from "./QuotationCard";
 import { languageName } from "./BuyersPage";
 
 interface CallData {
-  call: CallRow & { final_terms: unknown; quotation: unknown; buyer: { id: string; name: string; language: string; city?: string | null } | null };
+  call: CallRow & { final_terms: unknown; quotation: unknown; buyer: { id: string; name: string; language: string; city?: string | null } | null; deal?: { id: string; title: string; status: string } };
   turns: TurnRow[];
   links: Record<string, string>;
 }
@@ -130,10 +131,21 @@ export function CallView({ callId, sellerName = "You" }: { callId: string; selle
   if (live?.card) {
     return (
       <div className="mx-auto grid max-w-xl gap-5">
+        {dealLink()}
         <QuotationCard live={live} callId={call.id} buyer={{ name: buyerName, city: call.buyer?.city, language: languageName(call.buyer?.language ?? "") }} ended={isFinished(call.status) || call.ended_at !== null} />
         {quotationSection()}
         {transcript}
       </div>
+    );
+  }
+
+  function dealLink() {
+    if (!call.deal || !isFinished(call.status)) return null;
+    return (
+      <Link href={`/setu/deals/${call.deal.id}`} className={`${CARD} flex items-center justify-between gap-3 font-semibold`}>
+        <span>Deal: {call.deal.title}<span className="block text-sm font-normal text-muted">Summary, buyer&apos;s answer and the bill</span></span>
+        <span aria-hidden>→</span>
+      </Link>
     );
   }
 
@@ -162,6 +174,7 @@ export function CallView({ callId, sellerName = "You" }: { callId: string; selle
 
   return (
     <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
+      <div className="lg:col-span-2 empty:hidden">{dealLink()}</div>
       {transcript}
 
       <aside className="grid content-start gap-5">
