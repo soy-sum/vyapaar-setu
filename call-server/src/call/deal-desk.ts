@@ -11,6 +11,7 @@ import { renderAction, renderTerm, renderValue } from "@/lib/deal/lines";
 import { hasNumbers } from "@/lib/deal/offers";
 import { computeTotals } from "@/lib/deal/pricing";
 import { changedFigures, creditDaysOf, missingFields } from "@/lib/deal/state";
+import { buildCard, type CardContext, type LiveCard } from "@/lib/deal/card";
 import type { Action as DealAction, DealRules, DealState, Extraction, Floors, GstRates, TermName, Turn as DealTurn } from "@/lib/deal/types";
 
 /** What a phone call's deal starts with. All optional: without rules, the browser demo's rules apply. */
@@ -148,6 +149,8 @@ export class DealDesk {
   private lastQuestion: Record<Leg, DealAction | null> = { seller: null, buyer: null };
   private turnNo = 0;
   private readonly languages: Record<Leg, LanguageCode>;
+  /** Who said no at the last read-back, until the next one starts (for the card's yes/no slots). */
+  private readBackNo: Leg | null = null;
 
   /**
    * `setup`: the seller's floors (private), the phone rules with her defaults (SPEC 14.5), and
@@ -237,7 +240,10 @@ export class DealDesk {
 
   private apply(speaker: Leg, extraction: Extraction): TurnResult {
     const turn: DealTurn = { id: `t${++this.turnNo}`, party: speaker, at: Date.now(), extraction };
+    const wasReadingBack = this.deal.phase === "awaiting_confirmation";
     let { state, actions } = processTurn(this.deal, turn);
+    if (state.phase === "awaiting_confirmation") this.readBackNo = null;
+    else if (wasReadingBack && state.phase === "negotiating") this.readBackNo = speaker;
     // "Agreed" with every term settled: no need to also say "close the deal".
     if (state.phase === "negotiating" && extraction.intent === "accept" && state.pending.length === 0 && missingFields(state).length === 0) {
       const closing = requestClose(state, speaker);
@@ -271,6 +277,11 @@ export class DealDesk {
 
   private noteSeller(text: string) {
     this.record.push({ seq: this.record.length + 1, speaker: "agent1", visibility: "seller_only", lang: this.languages.seller, original: text, translated: null, translatedLang: null, at: new Date().toISOString() });
+  }
+
+  /** The live quotation card for the seller's app (SPEC 14.6). Seller only: it has her floors. */
+  card(context: Omit<CardContext, "readBackNo"> = {}): LiveCard {
+    return buildCard(this.deal, { ...context, readBackNo: this.readBackNo });
   }
 
   /** Only the shared part: what the buyer may see. */

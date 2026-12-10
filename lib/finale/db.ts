@@ -83,6 +83,8 @@ export interface CallRow {
   end_reason: string | null;
   started_at: string;
   ended_at: string | null;
+  /** M6.3: the live quotation card while the call runs (seller only: it has her floors). */
+  live?: unknown;
 }
 /** A summary or bill sent for a deal, per language. 'quotation' is the M5 PDF, until M6.4 replaces it. */
 export interface DocumentRow {

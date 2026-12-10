@@ -37,7 +37,7 @@ export async function GET(request: Request, { params }: Context) {
         final_terms: deal.terms,
         quotation: copies.length ? { number: copies[0].text, total: totals?.total ?? null, whatsapp: { seller: sent("seller"), buyer: sent("buyer") } } : null,
         deal: { id: deal.id, title: deal.title, status: deal.status },
-        buyer: buyer ? { id: buyer.id, name: buyer.name, language: buyer.language } : null,
+        buyer: buyer ? { id: buyer.id, name: buyer.name, language: buyer.language, city: buyer.city ?? null } : null,
       },
       turns,
       links,

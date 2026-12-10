@@ -168,3 +168,15 @@ describe("audio socket token", () => {
     expect(opened).toBe("closed 1008");
   });
 });
+
+describe("the seller's taps (M6.3)", () => {
+  it("need the secret, and a running call", async () => {
+    const base = await start({ WEBHOOK_SECRET: "tok" });
+    expect((await fetch(`${base}/calls/abc123/confirm`, { method: "POST" })).status).toBe(403);
+    const confirm = await fetch(`${base}/calls/abc123/confirm`, { method: "POST", headers: { "x-webhook-secret": "tok" } });
+    expect(confirm.status).toBe(404);
+    expect(await confirm.json()).toEqual({ error: "UNKNOWN_CALL" });
+    const skip = await fetch(`${base}/calls/abc123/skip`, { method: "POST", headers: { "x-webhook-secret": "tok" }, body: JSON.stringify({ term: "gst" }) });
+    expect(skip.status).toBe(404);
+  });
+});

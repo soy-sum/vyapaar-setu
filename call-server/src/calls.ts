@@ -7,10 +7,12 @@ import { Db, DEMO_SELLER_ID, floorsFrom, gstRatesFrom, type CallRow, type DealRo
 import { gstType, type GstType } from "@/lib/finale/gst";
 import type { DealSetup } from "./call/deal-desk.js";
 import { nextDealStatus } from "@/lib/finale/deal-status";
-import type { Floors } from "@/lib/deal/types";
+import type { Floors, Price } from "@/lib/deal/types";
 import type { Phase } from "./call/coordinator.js";
 import type { RecordEntry } from "./call/deal-desk.js";
-import type { CallSession, Person, SessionHooks } from "./call/session.js";
+import type { CallSession, LiveView, Person, SessionHooks } from "./call/session.js";
+import type { CardEvent } from "@/lib/deal/card";
+import { catalogueFor } from "@/lib/deal/pricing";
 import type { Log } from "./log.js";
 import { deliverQuotation } from "./quotation/send.js";
 import type { WhatsApp } from "./quotation/whatsapp.js";
@@ -51,6 +53,25 @@ export function finalStatus(reason: string, consent: boolean | null): string {
 export interface DealContext {
   validityDays: number;
   gstType: GstType | null;
+  /** The last agreed rate to this buyer per catalogue id: seller only, for the card. */
+  lastRates?: Record<string, Price>;
+}
+
+/**
+ * The rate each product was last agreed at with this buyer (SPEC 14.4, seller-only context),
+ * from deals that got past drafting, newest first.
+ */
+export function lastRatesFrom(deals: Pick<DealRow, "status" | "terms" | "updated_at">[]): Record<string, Price> {
+  const rates: Record<string, Price> = {};
+  const agreed = deals.filter((d) => d.status !== "drafting").sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  for (const deal of agreed) {
+    const lines = (deal.terms as { lines?: { product: string | null; sizeMm: number | null; price: Price | null }[] } | null)?.lines ?? [];
+    for (const line of lines) {
+      const item = catalogueFor(line);
+      if (item && line.price?.unit && !rates[item.id]) rates[item.id] = line.price;
+    }
+  }
+  return rates;
 }
 
 export async function loadParties(db: Db, buyerId: string, sellerId = DEMO_SELLER_ID, options: { sellerPhoneOptional?: boolean } = {}): Promise<{
@@ -65,7 +86,13 @@ export async function loadParties(db: Db, buyerId: string, sellerId = DEMO_SELLE
   returningBuyer: boolean;
   context: DealContext;
 }> {
-  const [seller, buyer, products] = await Promise.all([db.seller(sellerId), db.buyer(buyerId).catch(() => null), db.products(sellerId)]);
+  const [seller, buyer, products, pastDeals] = await Promise.all([
+    db.seller(sellerId),
+    db.buyer(buyerId).catch(() => null),
+    db.products(sellerId),
+    // Only for the card's last rates: never stops a call.
+    Promise.resolve().then(() => db.deals(sellerId, buyerId)).catch(() => [] as DealRow[]),
+  ]);
   if (!buyer || buyer.seller_id !== sellerId) throw new StartError("BUYER_NOT_FOUND");
   // On an app call the seller talks in her browser, so her phone is only for the quotation.
   if (!seller.phone && !options.sellerPhoneOptional) throw new StartError("SELLER_PHONE_NOT_SET");
@@ -80,7 +107,7 @@ export async function loadParties(db: Db, buyerId: string, sellerId = DEMO_SELLE
       gstRates: gstRatesFrom(products, seller.default_gst_rate ?? 18),
     },
     returningBuyer: buyer.language_confirmed,
-    context: { validityDays: seller.default_validity_days ?? 7, gstType: gstType(seller.state, buyer.state) },
+    context: { validityDays: seller.default_validity_days ?? 7, gstType: gstType(seller.state, buyer.state), lastRates: lastRatesFrom(pastDeals) },
   };
 }
 
@@ -121,7 +148,28 @@ export class CallRecorder {
         this.status = status;
         void this.queue("status", () => this.db.updateCall(this.row.id, { status }));
       },
+      live: (view) => this.live(view),
     };
+  }
+
+  private liveView: (LiveView & { recent: (CardEvent & { at: string })[] }) | null = null;
+  private liveTimer: NodeJS.Timeout | null = null;
+
+  /**
+   * The live card for the seller's app (SPEC 14.6), saved on the call row at most every 400 ms:
+   * the app polls it. The latest view always wins; recent events are kept for the event line.
+   */
+  live(view: LiveView): void {
+    const at = new Date().toISOString();
+    const recent = [...(this.liveView?.recent ?? []), ...view.events.map((event) => ({ ...event, at }))].slice(-12);
+    this.liveView = { ...view, recent };
+    if (this.liveTimer) return;
+    this.liveTimer = setTimeout(() => {
+      this.liveTimer = null;
+      const latest = this.liveView;
+      if (!latest) return;
+      void this.queue("live", () => this.db.updateCall(this.row.id, { live: { card: latest.card, talk: latest.talk, events: latest.recent, at: new Date().toISOString() } }));
+    }, 400);
   }
 
   /**

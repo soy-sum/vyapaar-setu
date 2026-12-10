@@ -85,10 +85,17 @@ export type CoordinatorEvent =
   | { type: "interpret_failed"; turnId: number }
   /** The interpreter is slow: tell the speaker it is still coming. */
   | { type: "still_working"; turnId: number }
-  | { type: "played"; leg: Leg; mark: string };
+  | { type: "played"; leg: Leg; mark: string }
+  /**
+   * The seller acted on her card (tap Confirm, Skip a term). Taken like a turn of hers, only when
+   * nobody is speaking or being translated; the session holds it until then.
+   */
+  | { type: "app_turn"; leg: Leg; key: string };
 
 export type Action =
   | { type: "dial"; leg: Leg }
+  /** Work out the result of the seller's tap (no interpreter), then send "interpreted". */
+  | { type: "app_turn"; turn: Turn; key: string }
   /** A fixed phrase, cached as audio. */
   | { type: "say"; leg: Leg; phrase: PhraseKey; mark: string }
   /** Live text in that leg's language. Private lines go only to the seller. */
@@ -282,6 +289,16 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
         else actions.push({ type: "speak", leg: output.leg, text: output.text, mark: mark(output.leg, "turn"), turnId, private: output.private === true });
       }
       if (s.playing.length === 0) return step(s, { type: "played", leg: "seller", mark: "" });
+      break;
+    }
+
+    case "app_turn": {
+      if (s.phase !== "listening") break;
+      const turn: Turn = { id: s.nextId++, speaker: event.leg, text: "", digit: "app" };
+      s.phase = "interpreting";
+      s.turn = turn;
+      s.expect = null;
+      actions.push({ type: "app_turn", turn, key: event.key });
       break;
     }
 

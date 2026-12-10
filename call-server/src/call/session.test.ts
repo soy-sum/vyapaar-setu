@@ -5,7 +5,7 @@ import { base64ToPcm } from "../audio.js";
 import { silentLog } from "../log.js";
 import type { Leg, LegRef, TelephonyAdapter } from "../telephony.js";
 import { outputsFor, yesNo, type Interpreter } from "./deal-desk.js";
-import { CallSession, type Person } from "./session.js";
+import { CallSession, type LiveView, type Person } from "./session.js";
 import type { Listener, Speech, Voice } from "./speech.js";
 
 const SELLER: Person = { name: "Soumya", phone: "+919800000001", language: "hi-IN" };
@@ -464,5 +464,90 @@ describe("phone rules on a call (M6.2)", () => {
     expect(readBack.seller.at(-1)).toMatch(/पेमेंट एडवांस.*डिलीवरी 7 दिन में, Kolkata/);
     expect(readBack.buyer.at(-1)).toMatch(/পেমেন্ট অ্যাডভান্স/);
     expect(session.desk.finalTerms()).toMatchObject({ creditDays: 0, terms: { paymentTerms: "advance", deliveryPlace: "Kolkata", freightPaidBy: "buyer" } });
+  });
+});
+
+describe("the seller's card on a call (M6.3)", () => {
+  const SCRIPT = {
+    "पचास बॉक्स 6013 ढाई, चौदह सौ अस्सी प्रति बॉक्स, एडवांस पेमेंट, सात दिन में डिलीवरी।": {
+      items: [item({ product_code: "E6013", size_mm: 2.5, quantity: 50, quantity_unit: "box", price: 1480, price_unit: "per_box" })],
+      terms: { credit_days: null, freight_paid_by: null, delivery_days: 7, gst: null, payment_terms: "advance" as const, delivery_place: null },
+    },
+    "ঠিক আছে, ডিল ফাইনাল।": { intent: "close" as const },
+    "GST अलग।": { intent: "clarification_answer" as const, terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: "extra" as const, payment_terms: null, delivery_place: null } },
+  };
+
+  async function call() {
+    const { phoneRules } = await import("@/lib/deal/state");
+    const views: LiveView[] = [];
+    const phone = new FakePhone();
+    const speech = new FakeSpeech();
+    const session = new CallSession("s1", SELLER, BUYER, {
+      phone, speech, interpreter: new ScriptedInterpreter(SCRIPT), log: silentLog, interpretTimeoutMs: 50, markGraceMs: 30,
+      dealSetup: { rules: phoneRules({ freightPaidBy: "buyer", deliveryPlace: "Kolkata" }) },
+      cardContext: { gstType: "igst", validityDays: 7 },
+      hooks: { live: (view) => views.push(view) },
+    });
+    phone.session = session;
+    const env = { phone, speech, session };
+    await connect(env);
+    let ended = "";
+    session.whenEnded((r) => (ended = r));
+    await say(env, "seller", "पचास बॉक्स 6013 ढाई, चौदह सौ अस्सी प्रति बॉक्स, एडवांस पेमेंट, सात दिन में डिलीवरी।");
+    await say(env, "buyer", "ঠিক আছে, ডিল ফাইনাল।");
+    return { env, session, views, ended: () => ended };
+  }
+
+  it("fills live: items, still to agree, then the read-back; the seller's tap counts as her yes", async () => {
+    const { env, session, views, ended } = await call();
+    expect(session.live().card.stillToAgree.map((m) => m.key)).toEqual(["gst"]);
+    expect(session.confirmBySeller()).toBe("NOT_READING_BACK");
+    await say(env, "seller", "GST अलग।");
+    expect(session.live().card).toMatchObject({ status: "reading_back", readBack: { seller: null, buyer: null }, totals: { gstType: "igst", gstRate: 18 } });
+
+    expect(session.confirmBySeller()).toBeNull();
+    expect(session.confirmBySeller()).toBe("ALREADY_CONFIRMED");
+    await tick(15);
+    expect(session.live().card.readBack).toEqual({ seller: true, buyer: null });
+    expect(session.desk.record.at(-1)).toMatchObject({ speaker: "seller", original: "Confirmed on the app" });
+
+    await say(env, "buyer", "হ্যাঁ");
+    await tick(60);
+    expect(ended()).toBe("confirmed");
+    const events = views.flatMap((v) => v.events);
+    expect(events).toEqual(expect.arrayContaining([
+      { kind: "read_back_started" },
+      { kind: "answer", party: "seller", yes: true },
+      { kind: "answer", party: "buyer", yes: true },
+      { kind: "status_changed", status: "agreed_on_call" },
+    ]));
+    // Who is talking, for the app's line.
+    expect(views.some((v) => v.talk.phase === "interpreting" && v.talk.speaker === "buyer")).toBe(true);
+  });
+
+  it("a tap while Setu is busy waits for the call to be free", async () => {
+    const { env, session } = await call();
+    env.speech.listeners[SELLER.language].onFinal("GST अलग।");
+    expect(session.state.phase).not.toBe("listening");
+    // Not reading back yet: refused, nothing queued.
+    expect(session.confirmBySeller()).toBe("NOT_READING_BACK");
+    await tick(15);
+    expect(session.live().card.status).toBe("reading_back");
+    env.speech.listeners[BUYER.language].onFinal("হ্যাঁ");
+    expect(session.state.phase).toBe("interpreting");
+    expect(session.confirmBySeller()).toBeNull();
+    await tick(60);
+    expect(session.desk.deal.phase).toBe("confirmed");
+  });
+
+  it("Skip leaves a required term out and starts the read-back; anything else is refused", async () => {
+    const { env, session } = await call();
+    expect(session.skipBySeller("deliveryDays")).toBe("NOT_MISSING");
+    const before = env.speech.heard.buyer.length;
+    expect(session.skipBySeller("gst")).toBeNull();
+    await tick(15);
+    expect(session.live().card.status).toBe("reading_back");
+    expect(session.desk.deal.skipped).toEqual(["gst"]);
+    expect(env.speech.heard.buyer.slice(before).join(" ")).toMatch(/পেমেন্ট অ্যাডভান্স/);
   });
 });

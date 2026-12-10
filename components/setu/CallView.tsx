@@ -8,9 +8,11 @@ import { api, END_TEXT, isFinished, problem, STATUS_TEXT } from "@/lib/finale/cl
 import type { CallRow, TurnRow } from "@/lib/finale/db";
 import { Chip, FileIcon, LockIcon } from "../Icons";
 import { CARD, ErrorLine } from "./SetuShell";
+import { QuotationCard, type LiveData } from "./QuotationCard";
+import { languageName } from "./BuyersPage";
 
 interface CallData {
-  call: CallRow & { final_terms: unknown; quotation: unknown; buyer: { id: string; name: string; language: string } | null };
+  call: CallRow & { final_terms: unknown; quotation: unknown; buyer: { id: string; name: string; language: string; city?: string | null } | null };
   turns: TurnRow[];
   links: Record<string, string>;
 }
@@ -91,9 +93,9 @@ export function CallView({ callId, sellerName = "You" }: { callId: string; selle
   const terms = call.final_terms as FinalTerms | null;
   const quotation = call.quotation as QuotationInfo | null;
   const who = (turn: TurnRow) => (turn.speaker === "seller" ? sellerName : turn.speaker === "buyer" ? buyerName : "Setu");
+  const live = call.live as LiveData | null | undefined;
 
-  return (
-    <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
+  const transcript = (
       <section className={CARD} aria-live="polite">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="font-display text-xl font-bold">Live transcript</h2>
@@ -122,6 +124,45 @@ export function CallView({ callId, sellerName = "You" }: { callId: string; selle
           <li ref={end} aria-hidden />
         </ol>
       </section>
+  );
+
+  // M6.3: with a live card, the card is the main element and the conversation sits beneath it.
+  if (live?.card) {
+    return (
+      <div className="mx-auto grid max-w-xl gap-5">
+        <QuotationCard live={live} callId={call.id} buyer={{ name: buyerName, city: call.buyer?.city, language: languageName(call.buyer?.language ?? "") }} ended={isFinished(call.status) || call.ended_at !== null} />
+        {quotationSection()}
+        {transcript}
+      </div>
+    );
+  }
+
+  function quotationSection() {
+    if (!(quotation || call.status === "confirmed")) return null;
+    return (
+          <section className={CARD}>
+            <h2 className="font-display text-xl font-bold">Quotation {quotation?.number ?? ""}</h2>
+            {!quotation && <p className="mt-2 text-muted">Being prepared…</p>}
+            {quotation && (
+              <ul className="mt-3 space-y-2 text-sm">
+                {(["seller", "buyer"] as const).map((leg) => (
+                  <li key={leg} className="flex flex-wrap items-center gap-2">
+                    <FileIcon />
+                    {data!.links[leg]
+                      ? <a className="font-semibold text-seller underline" href={data!.links[leg]} target="_blank" rel="noreferrer">{leg === "seller" ? "Your copy" : `${buyerName}'s copy`} (PDF)</a>
+                      : <span className="font-semibold">{leg === "seller" ? "Your copy" : `${buyerName}'s copy`}</span>}
+                    <span className="basis-full pl-6 text-muted">{waStatus(quotation.whatsapp?.[leg])}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+    );
+  }
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
+      {transcript}
 
       <aside className="grid content-start gap-5">
         <section className={CARD}>
@@ -152,25 +193,7 @@ export function CallView({ callId, sellerName = "You" }: { callId: string; selle
             </div>
           )}
         </section>
-        {(quotation || call.status === "confirmed") && (
-          <section className={CARD}>
-            <h2 className="font-display text-xl font-bold">Quotation {quotation?.number ?? ""}</h2>
-            {!quotation && <p className="mt-2 text-muted">Being prepared…</p>}
-            {quotation && (
-              <ul className="mt-3 space-y-2 text-sm">
-                {(["seller", "buyer"] as const).map((leg) => (
-                  <li key={leg} className="flex flex-wrap items-center gap-2">
-                    <FileIcon />
-                    {data.links[leg]
-                      ? <a className="font-semibold text-seller underline" href={data.links[leg]} target="_blank" rel="noreferrer">{leg === "seller" ? "Your copy" : `${buyerName}'s copy`} (PDF)</a>
-                      : <span className="font-semibold">{leg === "seller" ? "Your copy" : `${buyerName}'s copy`}</span>}
-                    <span className="basis-full pl-6 text-muted">{waStatus(quotation.whatsapp?.[leg])}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        )}
+        {quotationSection()}
       </aside>
     </div>
   );

@@ -12,7 +12,10 @@ import { isOpen, initialState, other, step, type Action, type CoordinatorEvent, 
 import { optionsText, PHRASES_FOR, phraseText, type PhraseKey } from "./phrases.js";
 import { rms } from "../audio.js";
 import type { Listener, Speech, Voice } from "./speech.js";
-import { DealDesk, type DealSetup, type Interpreter, type RecordEntry } from "./deal-desk.js";
+import { DealDesk, type DealSetup, type Interpreter, type RecordEntry, type TurnResult } from "./deal-desk.js";
+import { cardEvents, type CardContext, type CardEvent, type LiveCard } from "@/lib/deal/card";
+import type { TermName } from "@/lib/deal/types";
+import { missingFields } from "@/lib/deal/state";
 import type { Floors } from "@/lib/deal/types";
 
 export interface Person {
@@ -44,11 +47,26 @@ export interface SessionDeps {
   markGraceMs?: number;
   /** Told about each new record line and phase change, to save them (Supabase). Never throw. */
   hooks?: SessionHooks;
+  /** For the live card: GST type, validity, last rates to this buyer (seller only). */
+  cardContext?: Omit<CardContext, "readBackNo">;
 }
+
+/** What the seller's app shows while the call runs (SPEC 14.6): the card and who is talking. */
+export interface LiveView {
+  card: LiveCard;
+  /** Who has the floor, for "You're speaking" / "Setu is translating…" (the app words it). */
+  talk: { phase: CoordinatorState["phase"]; speaker: Leg | null; waitingFor: Leg | null };
+  events: CardEvent[];
+}
+
+/** Why a tap on the card was not taken. */
+export type TapRefused = "NOT_READING_BACK" | "ALREADY_CONFIRMED" | "NOT_MISSING" | "CALL_ENDED";
 
 export interface SessionHooks {
   record?(entry: RecordEntry): void;
   phase?(phase: CoordinatorState["phase"], dealPhase: string): void;
+  /** The card or who is talking changed. */
+  live?(view: LiveView): void;
 }
 
 const CHIME = tone(160, 660, 0.15);
@@ -80,6 +98,10 @@ export class CallSession {
   private readonly marks = new Map<string, { leg: Leg; timer: NodeJS.Timeout }>();
   private readonly timer = new TurnTimer();
   private onEnd: ((reason: EndReason) => void)[] = [];
+  /** The seller's taps on her card, waiting for the call to be free. */
+  private taps: { key: string; work: () => Promise<TurnResult> | TurnResult | null }[] = [];
+  private tapNo = 0;
+  private lastLive: { card: LiveCard; json: string } | null = null;
 
   readonly seller: Person;
   readonly buyer: Person;
@@ -172,6 +194,63 @@ export class CallSession {
       this.deps.hooks?.phase?.(state.phase, this.desk.deal.phase);
     }
     for (const action of actions) this.run(action);
+    this.publishLive();
+    // A tap waits for the call to be free, then goes in like a turn of hers.
+    if (this.state.phase === "listening" && this.taps.length > 0) this.dispatch({ type: "app_turn", leg: "seller", key: this.taps[0].key });
+  }
+
+  // ---- The seller's card (SPEC 14.6) -----------------------------------------------------
+
+  /** The current card and who is talking. */
+  live(): LiveView {
+    const card = this.desk.card(this.deps.cardContext);
+    const { phase, turn, expect } = this.state;
+    return { card, talk: { phase, speaker: phase === "interpreting" || phase === "speaking" ? (turn?.speaker ?? null) : null, waitingFor: phase === "listening" ? expect : null }, events: [] };
+  }
+
+  private publishLive(): void {
+    if (!this.deps.hooks?.live) return;
+    const view = this.live();
+    const json = JSON.stringify([view.card, view.talk]);
+    if (json === this.lastLive?.json) return;
+    view.events = cardEvents(this.lastLive?.card ?? null, view.card);
+    this.lastLive = { card: view.card, json };
+    this.deps.hooks.live(view);
+  }
+
+  /** The seller tapped Confirm at the read-back: counts exactly like her spoken yes. */
+  confirmBySeller(): TapRefused | null {
+    if (this.state.phase === "ended") return "CALL_ENDED";
+    if (this.desk.deal.phase !== "awaiting_confirmation") return "NOT_READING_BACK";
+    if (this.desk.deal.confirmations.seller || this.taps.some((t) => t.key.startsWith("confirm"))) return "ALREADY_CONFIRMED";
+    this.tap("confirm", () => (this.desk.deal.phase === "awaiting_confirmation" ? this.desk.handle("seller", "Confirmed on the app", "1") : null));
+    return null;
+  }
+
+  /** The seller left a required term out from her card. */
+  skipBySeller(term: TermName): TapRefused | null {
+    if (this.state.phase === "ended") return "CALL_ENDED";
+    if (!missingFields(this.desk.deal).some((m) => "term" in m && m.term === term) || !this.desk.deal.rules?.required.includes(term)) return "NOT_MISSING";
+    this.tap(`skip-${term}`, () => (this.desk.deal.phase === "negotiating" ? this.desk.skip(term) : null));
+    return null;
+  }
+
+  private tap(kind: string, work: () => Promise<TurnResult> | TurnResult | null): void {
+    this.taps.push({ key: `${kind}-${++this.tapNo}`, work });
+    if (this.state.phase === "listening") this.dispatch({ type: "app_turn", leg: "seller", key: this.taps[0].key });
+  }
+
+  private async runTap(turnId: number, key: string): Promise<void> {
+    const index = this.taps.findIndex((t) => t.key === key);
+    const tap = index >= 0 ? this.taps.splice(index, 1)[0] : null;
+    let result: TurnResult | null = null;
+    try {
+      result = tap ? await tap.work() : null;
+    } catch (error) {
+      this.deps.log.warn("tap failed", { session: this.id, key, error: String((error as Error).message ?? error) });
+    }
+    this.deps.log.info("seller tapped", { session: this.id, key, deal: this.desk.deal.phase });
+    this.dispatch({ type: "interpreted", turnId, ...(result ?? { outputs: [], expect: null, finish: false }) });
   }
 
   private saved = 0;
@@ -228,6 +307,9 @@ export class CallSession {
         break;
       case "interpret":
         void this.interpret(action.turn.id, action.turn.speaker, action.turn.text, action.turn.digit);
+        break;
+      case "app_turn":
+        void this.runTap(action.turn.id, action.key);
         break;
       case "set_language":
         log.info("buyer chose a language", { session: this.id, from: this.buyer.language, to: action.language });

@@ -139,7 +139,7 @@ export class BrowserLegs implements TelephonyAdapter {
   }
 
   /** What the seller's screen shows: the call's phase and whether her voice counts right now. */
-  notify(sessionId: string, message: { type: "phase"; phase: string; open: boolean } | { type: "ended"; reason: string }): void {
+  notify(sessionId: string, message: { type: "phase"; phase: string; open: boolean } | { type: "ended"; reason: string } | { type: "live"; view: unknown }): void {
     const state = this.legs.get(refKey({ sessionId, leg: "seller" }));
     if (state) this.send(state, JSON.stringify(message));
   }

@@ -7,6 +7,8 @@
 //                                { buyerId } loads both and the catalogue from Supabase (M5), or
 //                                { seller, buyer } with name, phone, language (no database)
 //   GET  /calls/:id              a deal call's phase and shared record (token required)
+//   POST /calls/:id/confirm      the seller tapped Confirm at the read-back (token required)
+//   POST /calls/:id/skip         the seller skipped a required term: { term } (token required)
 //   WS   /browser/<join token>   app-to-phone: the seller's browser is her side of the call
 //   WS   /media                  the call's audio, both ways                 (token required)
 
@@ -21,12 +23,12 @@ import type { Interpreter } from "./call/deal-desk.js";
 import { modelsFromEnv, RacingInterpreter } from "./call/race.js";
 import { CallRecorder, dealForCall, loadParties, StartError, type DealContext } from "./calls.js";
 import type { DealSetup } from "./call/deal-desk.js";
-import { phoneRules } from "@/lib/deal/state";
+import { ALL_TERM_NAMES, phoneRules } from "@/lib/deal/state";
 import { BrowserLegs, TelephonyRouter } from "./browser/legs.js";
 import { isOpen } from "./call/coordinator.js";
 import type { SessionHooks } from "./call/session.js";
 import { Db, dbConfig, DbError, DEMO_SELLER_ID } from "@/lib/finale/db";
-import type { Floors } from "@/lib/deal/types";
+import type { Floors, TermName } from "@/lib/deal/types";
 import { deliverQuotation } from "./quotation/send.js";
 import { WhatsApp, whatsAppConfig } from "./quotation/whatsapp.js";
 import { EXOTEL_KEYS, hostOnly, KeyNotSetError, maskPhone, missing, requireSettings, SARVAM_KEYS, setting } from "./config.js";
@@ -266,13 +268,17 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         const saved = recorder?.hooks();
         const hooks: SessionHooks = {
           record: saved?.record,
+          live: (view) => {
+            saved?.live?.(view);
+            if (app) browser.notify(id, { type: "live", view });
+          },
           phase: (phase, dealPhase) => {
             saved?.phase?.(phase, dealPhase);
             const current = sessions.get(id);
             if (app && current) browser.notify(id, { type: "phase", phase, open: isOpen(current.state, "seller") });
           },
         };
-        const session = new CallSession(id, seller, buyer, { phone: telephony, speech, interpreter, log, floors, dealSetup, returningBuyer, hooks });
+        const session = new CallSession(id, seller, buyer, { phone: telephony, speech, interpreter, log, floors, dealSetup, returningBuyer, hooks, cardContext: dealContext });
         sessions.set(id, session);
         session.whenEnded((reason) => {
           if (app) browser.notify(id, { type: "ended", reason });
@@ -288,6 +294,18 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         session.start();
         const join = joinToken ? `wss://${hostOnly(setting("PUBLIC_HOST", env)!)}/browser/${joinToken}` : null;
         return json(res, 200, { id, callId: recorder?.row.id ?? null, dealId: recorder?.deal.id ?? null, phase: session.state.phase, mode: app ? "app" : "phone", join });
+      }
+      const tapMatch = /^\/calls\/([\w-]+)\/(confirm|skip)$/.exec(url.pathname);
+      if (req.method === "POST" && tapMatch) {
+        const session = sessions.get(tapMatch[1]);
+        if (!session) return json(res, 404, { error: "UNKNOWN_CALL" });
+        let refused: string | null;
+        if (tapMatch[2] === "confirm") refused = session.confirmBySeller();
+        else {
+          const { term } = JSON.parse((await readBody(req)) || "{}") as { term?: unknown };
+          refused = typeof term === "string" && (ALL_TERM_NAMES as string[]).includes(term) ? session.skipBySeller(term as TermName) : "NOT_MISSING";
+        }
+        return refused ? json(res, 409, { error: refused }) : json(res, 200, { ok: true });
       }
       const callMatch = /^\/calls\/([\w-]+)$/.exec(url.pathname);
       if (req.method === "GET" && callMatch) {
