@@ -8,19 +8,19 @@ import type { Product } from "@/lib/finale/db";
 import { LockIcon, PRIMARY, SECONDARY } from "../Icons";
 import { CARD, ErrorLine, INPUT, LABEL, SetuShell } from "./SetuShell";
 
-type Draft = { product: string; unit: "box" | "kg"; floor_price: string; list_price: string; box_weight_kg: string };
-const EMPTY: Draft = { product: CATALOGUE[0].id, unit: "box", floor_price: "", list_price: "", box_weight_kg: "20" };
+type Draft = { product: string; unit: "box" | "kg"; floor_price: string; list_price: string; box_weight_kg: string; hsn_code: string; gst_rate: string };
+const EMPTY: Draft = { product: CATALOGUE[0].id, unit: "box", floor_price: "", list_price: "", box_weight_kg: "20", hsn_code: "8311", gst_rate: "" };
 
 const rupees = (paise: number | null) => (paise === null ? "" : String(paise / 100));
 
 function body(draft: Draft) {
   const item = CATALOGUE.find((c) => c.id === draft.product)!;
-  return { name: item.grade, size_grade: String(item.sizeMm), unit: draft.unit, floor_price: draft.floor_price, list_price: draft.list_price, box_weight_kg: draft.box_weight_kg };
+  return { name: item.grade, size_grade: String(item.sizeMm), unit: draft.unit, floor_price: draft.floor_price, list_price: draft.list_price, box_weight_kg: draft.box_weight_kg, hsn_code: draft.hsn_code, gst_rate: draft.gst_rate };
 }
 
 function Fields({ draft, set, idPrefix, fixedProduct }: { draft: Draft; set: (d: Draft) => void; idPrefix: string; fixedProduct?: boolean }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-5">
+    <div className="grid gap-3 sm:grid-cols-4">
       <div>
         <label className={LABEL} htmlFor={`${idPrefix}-product`}>Product and size</label>
         <select id={`${idPrefix}-product`} disabled={fixedProduct} className={INPUT} value={draft.product} onChange={(e) => set({ ...draft, product: e.target.value })}>
@@ -46,6 +46,17 @@ function Fields({ draft, set, idPrefix, fixedProduct }: { draft: Draft; set: (d:
         <label className={LABEL} htmlFor={`${idPrefix}-kg`}>Box weight kg</label>
         <input id={`${idPrefix}-kg`} inputMode="decimal" className={INPUT} value={draft.box_weight_kg} onChange={(e) => set({ ...draft, box_weight_kg: e.target.value })} />
       </div>
+      <div>
+        <label className={LABEL} htmlFor={`${idPrefix}-hsn`}>HSN code (for bills)</label>
+        <input id={`${idPrefix}-hsn`} inputMode="numeric" className={INPUT} value={draft.hsn_code} onChange={(e) => set({ ...draft, hsn_code: e.target.value })} />
+      </div>
+      <div>
+        <label className={LABEL} htmlFor={`${idPrefix}-gst`}>GST rate</label>
+        <select id={`${idPrefix}-gst`} className={INPUT} value={draft.gst_rate} onChange={(e) => set({ ...draft, gst_rate: e.target.value })}>
+          <option value="">Your default</option>
+          {[0, 5, 12, 18, 28].map((rate) => <option key={rate} value={String(rate)}>{rate}%</option>)}
+        </select>
+      </div>
     </div>
   );
 }
@@ -62,7 +73,9 @@ function Row({ product, onChanged }: { product: Product; onChanged: () => void }
         <span className="flex items-center gap-1 text-attention-ink"><LockIcon className="size-4" />lowest {formatINR(product.floor_price_paise / 100)}</span>
         {product.list_price_paise !== null && <span className="text-muted">list {formatINR(product.list_price_paise / 100)}</span>}
         {product.box_weight_kg !== null && <span className="text-muted">{product.box_weight_kg} kg / box</span>}
-        <button type="button" className={`${SECONDARY} ml-auto`} onClick={() => setDraft({ product: id, unit: product.unit, floor_price: rupees(product.floor_price_paise), list_price: rupees(product.list_price_paise), box_weight_kg: product.box_weight_kg === null ? "" : String(product.box_weight_kg) })}>Edit</button>
+        <span className={product.hsn_code ? "text-muted" : "text-attention-ink"}>{product.hsn_code ? `HSN ${product.hsn_code}` : "HSN not set"}</span>
+        {product.gst_rate != null && <span className="text-muted">GST {product.gst_rate}%</span>}
+        <button type="button" className={`${SECONDARY} ml-auto`} onClick={() => setDraft({ product: id, unit: product.unit, floor_price: rupees(product.floor_price_paise), list_price: rupees(product.list_price_paise), box_weight_kg: product.box_weight_kg === null ? "" : String(product.box_weight_kg), hsn_code: product.hsn_code ?? "", gst_rate: product.gst_rate == null ? "" : String(product.gst_rate) })}>Edit</button>
       </li>
     );
   }
@@ -105,7 +118,7 @@ export function CataloguePage() {
   useEffect(() => { void load(); }, [load]);
 
   return (
-    <SetuShell title="Catalogue">
+    <SetuShell title="Products">
       <div className="grid gap-5">
         <section className={CARD}>
           <h2 className="font-display text-xl font-bold">Your products</h2>

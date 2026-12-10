@@ -117,6 +117,13 @@ export interface TurnRow {
 
 export interface DbConfig { url: string; key: string }
 
+/** Supabase Auth refused (e.g. phone sign-in not enabled, wrong code). `reason` is Supabase's short text, never a key. */
+export class AuthError extends Error {
+  constructor(readonly status: number, readonly reason: string) {
+    super(`AUTH_${status}`);
+  }
+}
+
 export class DbError extends Error {
   constructor(readonly code: "DB_NOT_SET" | "DB_REJECTED" | "DB_FAILED" | "NOT_FOUND", readonly status?: number) {
     super(code);
@@ -273,6 +280,45 @@ export class Db {
   }
   turns(callId: string, afterSeq = 0) {
     return this.request<TurnRow[]>(`turns?call_id=eq.${encodeURIComponent(callId)}&seq=gt.${afterSeq}&select=*&order=seq.asc`);
+  }
+
+  // ---- Phone sign-in (Supabase Auth, SMS OTP; SPEC 14.8) ----
+
+  /**
+   * Asks Supabase to send a code to this phone (E.164). With Supabase's test phone numbers no SMS
+   * is sent and the fixed code works. Throws AuthError with Supabase's short reason.
+   */
+  async sendOtp(phone: string): Promise<void> {
+    await this.authCall("otp", { phone, create_user: true });
+  }
+
+  /** Checks the code; true when Supabase accepts it. */
+  async verifyOtp(phone: string, token: string): Promise<boolean> {
+    try {
+      await this.authCall("verify", { type: "sms", phone, token });
+      return true;
+    } catch (error) {
+      if (error instanceof AuthError && error.status < 500 && error.status !== 422) return false;
+      if (error instanceof AuthError && /expired|invalid/i.test(error.reason)) return false;
+      throw error;
+    }
+  }
+
+  private async authCall(path: string, body: object): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.config.url}/auth/v1/${path}`, {
+        method: "POST",
+        headers: { ...this.auth(), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch {
+      throw new DbError("DB_FAILED");
+    }
+    const json = (await response.json().catch(() => ({}))) as { msg?: string; message?: string; error_description?: string; error_code?: string };
+    if (!response.ok) throw new AuthError(response.status, json.error_code ?? json.msg ?? json.message ?? json.error_description ?? "");
+    return json;
   }
 
   // ---- Storage (private bucket "quotations") ----

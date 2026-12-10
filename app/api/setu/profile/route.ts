@@ -1,6 +1,7 @@
 import { invalid, readJson, withDb } from "@/lib/finale/api";
 import { cleanPhone, PHONE, readLanguage } from "@/lib/finale/db";
 import { readPlace } from "@/lib/finale/place";
+import { readBusiness } from "@/lib/finale/profile";
 
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,6 @@ export async function PATCH(request: Request) {
       if (!language) throw invalid("Unknown language.");
       patch.language = language;
     }
-    return db.updateSeller({ ...patch, ...readPlace(body) });
+    return db.updateSeller({ ...patch, ...readPlace(body), ...readBusiness(body) });
   });
 }

@@ -45,7 +45,15 @@ export function Profile() {
       onSubmit={async (event) => {
         event.preventDefault();
         setSaved(false);
-        const r = await api<Seller>("/profile", { method: "PATCH", body: { name: seller.name, phone: seller.phone ?? "", language: seller.language, state: seller.state ?? "" } });
+        const r = await api<Seller>("/profile", {
+          method: "PATCH",
+          body: {
+            name: seller.name, phone: seller.phone ?? "", language: seller.language, state: seller.state ?? "", city: seller.city ?? "",
+            business_name: seller.business_name ?? "", gstin: seller.gstin ?? "", certifications: seller.certifications ?? "",
+            bill_type: seller.bill_type ?? "estimate", default_gst_rate: seller.default_gst_rate ?? 18,
+            default_freight_payer: seller.default_freight_payer ?? "buyer", default_validity_days: seller.default_validity_days ?? 7,
+          },
+        });
         if (r.ok) { setSeller(r.data); setError(null); setSaved(true); } else setError(problem(r));
       }}
     >
@@ -55,7 +63,40 @@ export function Profile() {
         <div><label className={LABEL} htmlFor="s-name">Name</label><input id="s-name" className={INPUT} value={seller.name} onChange={(e) => setSeller({ ...seller, name: e.target.value })} /></div>
         <div><label className={LABEL} htmlFor="s-phone">Phone</label><input id="s-phone" inputMode="tel" placeholder="+91…" className={INPUT} value={seller.phone ?? ""} onChange={(e) => setSeller({ ...seller, phone: e.target.value })} /></div>
         <div><label className={LABEL} htmlFor="s-lang">Language</label><LanguageSelect id="s-lang" value={seller.language} onChange={(language) => setSeller({ ...seller, language })} /></div>
+      </div>
+
+      <h3 className="mt-6 font-display text-lg font-bold">Your business (for bills)</h3>
+      <div className="mt-2 grid gap-3 sm:grid-cols-3">
+        <div><label className={LABEL} htmlFor="s-business">Business name</label><input id="s-business" className={INPUT} value={seller.business_name ?? ""} onChange={(e) => setSeller({ ...seller, business_name: e.target.value })} /></div>
+        <div><label className={LABEL} htmlFor="s-city">City</label><input id="s-city" className={INPUT} value={seller.city ?? ""} onChange={(e) => setSeller({ ...seller, city: e.target.value })} /></div>
         <div><label className={LABEL} htmlFor="s-state">State (for GST)</label><StateSelect id="s-state" value={seller.state ?? ""} onChange={(state) => setSeller({ ...seller, state: state || null })} /></div>
+        <div><label className={LABEL} htmlFor="s-gstin">GSTIN</label><input id="s-gstin" className={`${INPUT} uppercase`} maxLength={15} placeholder="03ABCDE1234F1Z5" value={seller.gstin ?? ""} onChange={(e) => setSeller({ ...seller, gstin: e.target.value })} /></div>
+        <div>
+          <label className={LABEL} htmlFor="s-bill">Bill you send</label>
+          <select id="s-bill" className={INPUT} value={seller.bill_type ?? "estimate"} onChange={(e) => setSeller({ ...seller, bill_type: e.target.value as "tax_invoice" | "estimate" })}>
+            <option value="tax_invoice">Proforma invoice (GST registered)</option>
+            <option value="estimate">Estimate</option>
+          </select>
+        </div>
+        <div><label className={LABEL} htmlFor="s-cert">Certifications (optional)</label><input id="s-cert" className={INPUT} placeholder="ISO 9001, BIS" value={seller.certifications ?? ""} onChange={(e) => setSeller({ ...seller, certifications: e.target.value })} /></div>
+      </div>
+
+      <h3 className="mt-6 font-display text-lg font-bold">On calls, unless you say otherwise</h3>
+      <div className="mt-2 grid gap-3 sm:grid-cols-3">
+        <div>
+          <label className={LABEL} htmlFor="s-freight">Freight paid by</label>
+          <select id="s-freight" className={INPUT} value={seller.default_freight_payer ?? "buyer"} onChange={(e) => setSeller({ ...seller, default_freight_payer: e.target.value as "buyer" | "seller" })}>
+            <option value="buyer">The buyer</option>
+            <option value="seller">You</option>
+          </select>
+        </div>
+        <div><label className={LABEL} htmlFor="s-valid">Quote valid for (days)</label><input id="s-valid" inputMode="numeric" className={INPUT} value={String(seller.default_validity_days ?? 7)} onChange={(e) => setSeller({ ...seller, default_validity_days: Number(e.target.value) || 0 })} /></div>
+        <div>
+          <label className={LABEL} htmlFor="s-gst">GST rate (products without their own)</label>
+          <select id="s-gst" className={INPUT} value={String(seller.default_gst_rate ?? 18)} onChange={(e) => setSeller({ ...seller, default_gst_rate: Number(e.target.value) })}>
+            {[0, 5, 12, 18, 28].map((rate) => <option key={rate} value={String(rate)}>{rate}%</option>)}
+          </select>
+        </div>
       </div>
       <div className="mt-4 flex items-center gap-3">
         <button type="submit" className={SECONDARY}>Save profile</button>

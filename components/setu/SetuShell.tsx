@@ -18,7 +18,7 @@ export const CARD = "rounded-2xl border border-line bg-surface p-5";
 export const INPUT = "min-h-11 w-full rounded-[10px] border border-line bg-surface px-3 py-2 text-base";
 export const LABEL = "block text-[13px] font-medium text-muted";
 
-type Setup = { database: boolean; callServer: boolean };
+type Setup = { database: boolean; callServer: boolean; signedIn?: boolean };
 
 /** The frame of every Setu page: navigation, what is not set up, and the passcode prompt. */
 export function SetuShell({ title, children }: { title: string; children: ReactNode }) {
@@ -50,6 +50,7 @@ export function SetuShell({ title, children }: { title: string; children: ReactN
           <input id="passcode" type="password" autoComplete="current-password" className={`${INPUT} mt-1`} value={passcode} onChange={(e) => setPasscode(e.target.value)} />
           <button type="submit" className={`${PRIMARY} mt-4 w-full`}>Open</button>
         </form>
+        <Link href="/setu/sign-in" className={`${CARD} mt-4 block text-center font-semibold text-seller`}>Sign in with your phone</Link>
       </main>
     );
   }
@@ -71,7 +72,12 @@ export function SetuShell({ title, children }: { title: string; children: ReactN
               </Link>
             ))}
           </nav>
-          <Link href="/" className="ml-auto text-sm text-muted underline">Browser demo</Link>
+          <span className="ml-auto flex items-center gap-4">
+            {setup?.signedIn && (
+              <button type="button" className="text-sm text-muted underline" onClick={async () => { await fetch("/api/setu/auth/logout", { method: "POST" }); window.location.href = "/setu/sign-in"; }}>Sign out</button>
+            )}
+            <Link href="/" className="text-sm text-muted underline">Browser demo</Link>
+          </span>
         </div>
       </header>
       <main className="mx-auto max-w-5xl px-5 py-6">

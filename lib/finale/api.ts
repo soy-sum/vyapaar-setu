@@ -3,6 +3,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { errorResponse } from "@/lib/server/http";
 import { Db, dbConfig, DbError, DB_KEYS } from "./db";
+import { readSession } from "./session";
 
 export const PASSCODE_HEADER = "x-setu-passcode";
 
@@ -14,13 +15,16 @@ const setting = (name: string) => {
 };
 
 /**
- * Refuses other websites, and, when SETU_PASSCODE is set, anyone without it. On a public
- * deploy the passcode keeps the seller's floor prices private and stops strangers placing calls.
+ * Refuses other websites, and, when SETU_PASSCODE is set, anyone without it or a phone sign-in
+ * (SPEC 14.8). On a public deploy this keeps the seller's floor prices private and stops
+ * strangers placing calls.
  */
 export function guard(request: Request): Response | null {
   if (request.headers.get("sec-fetch-site") === "cross-site") return errorResponse(403, "FORBIDDEN");
   const passcode = setting("SETU_PASSCODE");
-  if (passcode && !same(request.headers.get(PASSCODE_HEADER) ?? "", passcode)) return errorResponse(401, "PASSCODE_REQUIRED", "Enter the passcode to open Setu.");
+  if (passcode && !same(request.headers.get(PASSCODE_HEADER) ?? "", passcode) && !readSession(request.headers.get("cookie"))) {
+    return errorResponse(401, "PASSCODE_REQUIRED", "Sign in with your phone, or enter the passcode.");
+  }
   return null;
 }
 

@@ -35,6 +35,23 @@ export function readProduct(body: Record<string, unknown>, partial: boolean): Pa
     if (!Number.isFinite(kg) || kg <= 0) throw invalid("Box weight must be a positive number.");
     out.box_weight_kg = kg;
   } else if (!partial) out.box_weight_kg = null;
+  // For bills (SPEC 14.2): HSN code (4, 6 or 8 digits) and GST rate; empty means not set.
+  if (body.hsn_code !== undefined) {
+    const hsn = String(body.hsn_code).replace(/\s/g, "");
+    if (hsn && !HSN.test(hsn)) throw invalid("HSN code: 4, 6 or 8 digits (welding electrodes are 8311).");
+    out.hsn_code = hsn || null;
+  }
+  if (body.gst_rate !== undefined) {
+    if (body.gst_rate === "" || body.gst_rate === null) out.gst_rate = null;
+    else {
+      const rate = Number(body.gst_rate);
+      if (!GST_RATES.includes(rate)) throw invalid("GST rate: 0, 5, 12, 18 or 28 %.");
+      out.gst_rate = rate;
+    }
+  }
   return out;
 }
+
+export const HSN = /^(\d{4}|\d{6}|\d{8})$/;
+export const GST_RATES = [0, 5, 12, 18, 28];
 
