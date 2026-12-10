@@ -7,9 +7,11 @@ import { api, savePasscode } from "@/lib/finale/client";
 import { PRIMARY } from "../Icons";
 
 const NAV = [
-  { href: "/setu", label: "Buyers" },
-  { href: "/setu/catalogue", label: "Catalogue" },
-  { href: "/setu/history", label: "Deal history" },
+  { href: "/setu", label: "Home" },
+  { href: "/setu/buyers", label: "Buyers" },
+  { href: "/setu/catalogue", label: "Products" },
+  { href: "/setu/history", label: "History" },
+  { href: "/setu/profile", label: "Profile" },
 ];
 
 export const CARD = "rounded-2xl border border-line bg-surface p-5";

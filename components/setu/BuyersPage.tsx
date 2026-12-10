@@ -29,7 +29,7 @@ export function StateSelect({ id, value, onChange }: { id: string; value: string
   );
 }
 
-function Profile() {
+export function Profile() {
   const [seller, setSeller] = useState<Seller | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -78,7 +78,6 @@ export function BuyersPage() {
   return (
     <SetuShell title="Buyers">
       <div className="grid gap-5">
-        <Profile />
         <section className={CARD}>
           <h2 className="font-display text-xl font-bold">Your buyers</h2>
           <ErrorLine text={error} />

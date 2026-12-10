@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatINR } from "@/lib/deal/format";
 import { AppCall, type AppCallView } from "@/lib/finale/app-call";
-import { api, END_TEXT, isFinished, problem, STATUS_TEXT } from "@/lib/finale/client";
+import { api, DEAL_STATUS_TEXT, dayText, END_TEXT, isFinished, problem, STATUS_TEXT } from "@/lib/finale/client";
 import type { Buyer, Seller } from "@/lib/finale/db";
-import { Chip, PRIMARY, SECONDARY } from "../Icons";
+import { Chip, LockIcon, PRIMARY, SECONDARY } from "../Icons";
 import { AppCallPanel } from "./AppCallPanel";
 import { languageName } from "./BuyersPage";
 import { CallView } from "./CallView";
@@ -43,8 +43,17 @@ export function CallList({ calls, showBuyer }: { calls: CallListItem[]; showBuye
   );
 }
 
+interface BuyerDeals {
+  deals: { id: string; title: string; status: string; total: number | null; dueDate: string | null; updatedAt: string; open: boolean }[];
+  owed: number;
+  lastRates: { label: string; rate: string }[];
+}
+
 export function BuyerPage({ buyerId }: { buyerId: string }) {
   const [buyer, setBuyer] = useState<Buyer | null>(null);
+  const [info, setInfo] = useState<BuyerDeals | null>(null);
+  /** SPEC 14.4: a new deal, or continue an open one ("let me think", a change). */
+  const [dealChoice, setDealChoice] = useState<string>("new");
   const [seller, setSeller] = useState<Seller | null>(null);
   const [calls, setCalls] = useState<CallListItem[]>([]);
   const [active, setActive] = useState<string | null>(null);
@@ -52,11 +61,13 @@ export function BuyerPage({ buyerId }: { buyerId: string }) {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [b, s, c] = await Promise.all([
+    const [b, s, c, d] = await Promise.all([
       api<Buyer[]>("/buyers"),
       api<Seller>("/profile"),
       api<CallListItem[]>(`/calls?buyerId=${encodeURIComponent(buyerId)}`),
+      api<BuyerDeals>(`/buyers/${encodeURIComponent(buyerId)}`),
     ]);
+    if (d.ok) setInfo(d.data);
     if (!b.ok) return setError(problem(b));
     setBuyer(b.data.find((x) => x.id === buyerId) ?? null);
     if (s.ok) setSeller(s.data);
@@ -82,7 +93,7 @@ export function BuyerPage({ buyerId }: { buyerId: string }) {
     setAppView(call.view);
     // The microphone and sound are switched on inside this click, as browsers require.
     if (!(await call.prepare())) return;
-    const r = await api<{ callId: string; join: string | null }>("/calls", { method: "POST", body: { buyerId, mode: "app" } });
+    const r = await api<{ callId: string; join: string | null }>("/calls", { method: "POST", body: { buyerId, mode: "app", ...(dealChoice !== "new" ? { dealId: dealChoice } : {}) } });
     if (!r.ok || !r.data.join) {
       call.hangup();
       setAppView(null);
@@ -94,12 +105,27 @@ export function BuyerPage({ buyerId }: { buyerId: string }) {
     void load();
   }
 
+  const openDeals = info?.deals.filter((deal) => deal.open) ?? [];
+
   return (
     <SetuShell title={buyer?.name ?? "Buyer"}>
       <div className="grid gap-5">
         <section className={CARD}>
           {buyer && (
             <p className="text-muted tabular-nums">{buyer.phone} · speaks {languageName(buyer.language)}{buyer.language_confirmed ? " (confirmed on a call)" : ""}</p>
+          )}
+          {openDeals.length > 0 && (
+            <fieldset className="mt-4">
+              <legend className="text-[13px] font-medium text-muted">This call is for</legend>
+              <div className="mt-1 grid gap-2">
+                {[{ id: "new", title: "A new deal" }, ...openDeals.slice(0, 2).map((deal) => ({ id: deal.id, title: `Continue “${deal.title}” · ${new Date(deal.updatedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` }))].map((option) => (
+                  <label key={option.id} className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-[10px] border px-3 ${dealChoice === option.id ? "border-seller bg-seller-tint" : "border-line"}`}>
+                    <input type="radio" name="deal-choice" checked={dealChoice === option.id} onChange={() => setDealChoice(option.id)} />
+                    {option.title}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
           )}
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <div>
@@ -110,7 +136,7 @@ export function BuyerPage({ buyerId }: { buyerId: string }) {
                 onClick={async () => {
                   setStarting(true);
                   setError(null);
-                  const r = await api<{ callId: string }>("/calls", { method: "POST", body: { buyerId } });
+                  const r = await api<{ callId: string }>("/calls", { method: "POST", body: { buyerId, ...(dealChoice !== "new" ? { dealId: dealChoice } : {}) } });
                   setStarting(false);
                   if (r.ok) { setActive(r.data.callId); void load(); } else setError(problem(r));
                 }}
@@ -146,6 +172,36 @@ export function BuyerPage({ buyerId }: { buyerId: string }) {
           <Contained key={active} label="The live transcript">
             <CallView callId={active} sellerName={seller?.name ?? "You"} />
           </Contained>
+        )}
+        {info && (
+          <section className={CARD}>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-display text-xl font-bold">Deals</h2>
+              {info.owed > 0 && <span className="font-semibold tabular-nums">Owes you {formatINR(info.owed)}</span>}
+            </div>
+            {info.deals.length === 0 && <p className="mt-2 text-muted">No deals yet. A call starts one.</p>}
+            <ul className="mt-2 divide-y divide-line-soft">
+              {info.deals.map((deal) => {
+                const status = DEAL_STATUS_TEXT[deal.status] ?? { text: deal.status, tone: "neutral" as const };
+                return (
+                  <li key={deal.id}>
+                    <Link href={`/setu/deals/${deal.id}`} className="flex flex-wrap items-center gap-2 py-3 tabular-nums hover:bg-surface-2">
+                      <span className="font-semibold">{deal.title}</span>
+                      <Chip tone={status.tone}>{status.text}</Chip>
+                      {deal.status === "bill_sent" && deal.dueDate && <span className="text-sm text-muted">due {dayText(deal.dueDate)}</span>}
+                      {deal.total !== null && <span className="ml-auto font-semibold">{formatINR(deal.total)}</span>}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+            {info.lastRates.length > 0 && (
+              <div className="mt-3 rounded-xl border border-line bg-neutral px-3 py-2">
+                <p className="flex items-center gap-1 text-[13px] font-semibold text-muted"><LockIcon className="size-4" />Only you see this · last rate to {buyer?.name ?? "this buyer"}</p>
+                <ul className="mt-1 text-sm">{info.lastRates.map((r) => <li key={r.label}>{r.label}: {r.rate}</li>)}</ul>
+              </div>
+            )}
+          </section>
         )}
         <section className={CARD}>
           <h2 className="font-display text-xl font-bold">Calls with {buyer?.name ?? "this buyer"}</h2>

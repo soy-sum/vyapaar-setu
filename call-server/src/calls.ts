@@ -5,6 +5,7 @@
 import { phoneRules } from "@/lib/deal/state";
 import { Db, DEMO_SELLER_ID, floorsFrom, gstRatesFrom, type CallRow, type DealRow } from "@/lib/finale/db";
 import { gstType, type GstType } from "@/lib/finale/gst";
+import { lastRatesFrom } from "@/lib/finale/home";
 import type { DealSetup } from "./call/deal-desk.js";
 import { nextDealStatus } from "@/lib/finale/deal-status";
 import type { Floors, Price } from "@/lib/deal/types";
@@ -12,7 +13,6 @@ import type { Phase } from "./call/coordinator.js";
 import type { RecordEntry } from "./call/deal-desk.js";
 import type { CallSession, LiveView, Person, SessionHooks } from "./call/session.js";
 import type { CardEvent } from "@/lib/deal/card";
-import { catalogueFor } from "@/lib/deal/pricing";
 import type { Log } from "./log.js";
 import { sendSummary } from "./deals/summary.js";
 import type { WhatsApp } from "./quotation/whatsapp.js";
@@ -57,22 +57,8 @@ export interface DealContext {
   lastRates?: Record<string, Price>;
 }
 
-/**
- * The rate each product was last agreed at with this buyer (SPEC 14.4, seller-only context),
- * from deals that got past drafting, newest first.
- */
-export function lastRatesFrom(deals: Pick<DealRow, "status" | "terms" | "updated_at">[]): Record<string, Price> {
-  const rates: Record<string, Price> = {};
-  const agreed = deals.filter((d) => d.status !== "drafting").sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-  for (const deal of agreed) {
-    const lines = (deal.terms as { lines?: { product: string | null; sizeMm: number | null; price: Price | null }[] } | null)?.lines ?? [];
-    for (const line of lines) {
-      const item = catalogueFor(line);
-      if (item && line.price?.unit && !rates[item.id]) rates[item.id] = line.price;
-    }
-  }
-  return rates;
-}
+/** Moved to lib/finale/home.ts (the buyer page shows them too). */
+export { lastRatesFrom } from "@/lib/finale/home";
 
 export async function loadParties(db: Db, buyerId: string, sellerId = DEMO_SELLER_ID, options: { sellerPhoneOptional?: boolean } = {}): Promise<{
   seller: Person;

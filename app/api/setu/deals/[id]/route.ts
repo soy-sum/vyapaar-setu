@@ -40,16 +40,19 @@ export async function GET(request: Request, { params }: Context) {
   });
 }
 
-/** { action: "mark_confirmed" }: the buyer confirmed another way (a call, a message). Only by the status rules. */
+/**
+ * { action: "mark_confirmed" }: the buyer confirmed another way (a call, a message).
+ * { action: "mark_paid" }: the money came in. Only by the status rules.
+ */
 export async function POST(request: Request, { params }: Context) {
   const { id } = await params;
   const body = await readJson(request);
   return withDb(request, async (db) => {
     const deal = await db.deal(id);
-    const event = body.action === "mark_confirmed" ? "seller_marked_confirmed" : null;
+    const event = body.action === "mark_confirmed" ? "seller_marked_confirmed" : body.action === "mark_paid" ? "marked_paid" : null;
     if (!event) throw invalid("Unknown action.");
     const next = nextDealStatus(deal.status, event);
-    if (!next) throw invalid("This deal cannot be marked confirmed now.");
-    return db.updateDeal(deal.id, { status: next });
+    if (!next) throw invalid(event === "marked_paid" ? "Only a confirmed or billed deal can be marked paid." : "This deal cannot be marked confirmed now.");
+    return db.updateDeal(deal.id, { status: next, ...(event === "marked_paid" ? { paid_at: new Date().toISOString() } : {}) });
   });
 }

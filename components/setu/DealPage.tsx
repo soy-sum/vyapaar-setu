@@ -103,7 +103,7 @@ function BillReview({ data, onSent }: { data: DealData; onSent: () => void }) {
         <div className="mt-4 rounded-xl border border-attention-edge bg-attention px-3 py-2 text-attention-ink">
           <p className="font-semibold">Missing on the bill</p>
           <ul className="mt-1 list-disc pl-5 text-sm">{gaps.map((gap) => <li key={gap}>{gap}</li>)}</ul>
-          <p className="mt-1 text-sm">Add them in <Link className="underline" href="/setu">your profile</Link> and <Link className="underline" href="/setu/catalogue">catalogue</Link>, or send without them.</p>
+          <p className="mt-1 text-sm">Add them in <Link className="underline" href="/setu/profile">your profile</Link> and <Link className="underline" href="/setu/catalogue">catalogue</Link>, or send without them.</p>
         </div>
       )}
 
@@ -154,13 +154,22 @@ export function DealPage({ dealId }: { dealId: string }) {
   }, [dealId]);
   useEffect(() => { void load(); }, [load]);
 
-  async function markConfirmed() {
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function act(action: "mark_confirmed" | "mark_paid" | "remind") {
+    if (action === "mark_paid" && !window.confirm("Mark this deal as paid?")) return;
     setBusy(true);
-    const result = await api(`/deals/${dealId}`, { method: "POST", body: { action: "mark_confirmed" } });
+    setNotice(null);
+    const result = action === "remind"
+      ? await api<{ whatsapp: { ok: boolean } }>(`/deals/${dealId}/remind`, { method: "POST" })
+      : await api(`/deals/${dealId}`, { method: "POST", body: { action } });
     setBusy(false);
-    if (result.ok) void load();
-    else setError(problem(result));
+    if (!result.ok) return setError(problem(result));
+    setError(null);
+    if (action === "remind") setNotice((result.data as { whatsapp: { ok: boolean } }).whatsapp.ok ? "Reminder sent on WhatsApp." : `Reminder not sent: ${WA_NOT_SENT.replace("Not sent on WhatsApp ", "")}`);
+    void load();
   }
+  const markConfirmed = () => act("mark_confirmed");
 
   if (!data) return <SetuShell title="Deal"><section className={CARD}><p className="text-muted">Loading the deal…</p><ErrorLine text={error} /></section></SetuShell>;
   const { deal, buyer } = data;
@@ -203,6 +212,15 @@ export function DealPage({ dealId }: { dealId: string }) {
               </BottomBar>
             </>
           )}
+          {deal.status === "bill_sent" && (
+            <BottomBar>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" className={SECONDARY} disabled={busy} onClick={() => void act("remind")}>Remind on WhatsApp</button>
+                <button type="button" className={PRIMARY} disabled={busy} onClick={() => void act("mark_paid")}>Mark paid</button>
+              </div>
+            </BottomBar>
+          )}
+          {notice && <p role="status" className="mt-3 rounded-[10px] border border-good-edge bg-good px-3 py-2 text-sm text-good-ink">{notice}</p>}
           {deal.status === "paid" && deal.paid_at && <p className="mt-3 text-muted">Paid on {new Date(deal.paid_at).toLocaleDateString("en-IN", { dateStyle: "medium" })}.</p>}
           <ErrorLine text={error} />
         </section>

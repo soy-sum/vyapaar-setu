@@ -1,7 +1,7 @@
-import { BuyersPage } from "@/components/setu/BuyersPage";
+import { HomePage } from "@/components/setu/HomePage";
 
-export const metadata = { title: "Buyers · Vyapaar Setu" };
+export const metadata = { title: "Vyapaar Setu" };
 
 export default function Page() {
-  return <BuyersPage />;
+  return <HomePage />;
 }
