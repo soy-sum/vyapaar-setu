@@ -5,7 +5,7 @@ import { LABELS } from "@/lib/i18n/labels";
 import { fill, SETU_LINES } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
 import { formatINR, formatNumber } from "./format";
-import { computeTotals } from "./pricing";
+import { computeTotals, gstRateOf } from "./pricing";
 import { getField, getLine } from "./state";
 import type {
   Action, DealState, FieldRef, FieldValue, FreightPayer, GstMode, LineItem, MissingField, Party, Price, PriceUnit,
@@ -34,6 +34,8 @@ export function renderValue(ref: FieldRef, value: FieldValue, language: Language
   if ("term" in ref) {
     if (ref.term === "freightPaidBy") return (value as FreightPayer) === "buyer" ? t.freightBuyer : t.freightSeller;
     if (ref.term === "gst") return fill((value as GstMode) === "extra" ? t.gstExtra : t.gstIncluded, { percent: PERCENT });
+    if (ref.term === "paymentTerms") return value === "advance" ? t.paymentAdvance : value === "on_delivery" ? t.paymentOnDelivery : t.fields.creditDays;
+    if (ref.term === "deliveryPlace") return String(value);
     return fill(t.days, { days: formatNumber(value as number) });
   }
   if (ref.field === "price") {
@@ -98,14 +100,26 @@ export function renderOfferAccepted(line: LineItem, language: LanguageCode): str
   return fill(t.offerAccepted, { name: LABELS[language].names.seller, item: fill(t.linePrice, { label: lineLabel(line), price }) });
 }
 
+/** "GST 18% extra", with the deal's own rate when all its products share one (else no percent). */
+function gstText(state: DealState, mode: GstMode, language: LanguageCode): string {
+  const t = SETU_LINES[language];
+  const rates = [...new Set(state.lines.map((line) => Math.round(gstRateOf(line, state.gstRates) * 10000) / 100))];
+  const percent = rates.length === 1 ? `${rates[0]}%` : "";
+  // Without a percent, tidy what the template leaves: "GST  extra" and "GST (included)" with no rate.
+  return fill(mode === "extra" ? t.gstExtra : t.gstIncluded, { percent }).replace(/\(\s*\)/g, "").replace(/\s+/g, " ").trim();
+}
+
 /** Built only from the deal card, for one listener. Throws if the deal is incomplete. */
 export function renderReadBack(state: DealState, language: LanguageCode, listener: Party): string {
   const t = SETU_LINES[language];
   const totals = computeTotals(state);
-  const { creditDays, freightPaidBy, deliveryDays, gst } = state.terms;
-  if (!totals || creditDays.value === null || freightPaidBy.value === null || deliveryDays.value === null) {
+  const { creditDays, freightPaidBy, deliveryDays, gst, paymentTerms, deliveryPlace } = state.terms;
+  // Payment: advance or on delivery stand for themselves; otherwise it is days of credit.
+  const payment = paymentTerms.value === "advance" || paymentTerms.value === "on_delivery" ? renderTerm("paymentTerms", paymentTerms.value, language) : null;
+  if (!totals || (payment === null && creditDays.value === null) || freightPaidBy.value === null || deliveryDays.value === null) {
     throw new Error("Cannot read back an incomplete deal");
   }
+  const delivery = renderTerm("deliveryDays", deliveryDays.value, language);
   const items = state.lines.map((line) =>
     fill(t.readBackItem, {
       product: lineLabel(line),
@@ -116,11 +130,11 @@ export function renderReadBack(state: DealState, language: LanguageCode, listene
   return fill(t.readBack, {
     items: items.join("; "),
     subtotal: formatINR(totals.subtotal),
-    gst: renderTerm("gst", gst.value ?? "extra", language),
-    credit: renderTerm("creditDays", creditDays.value, language),
+    gst: gstText(state, gst.value ?? "extra", language),
+    credit: payment ?? renderTerm("creditDays", creditDays.value!, language),
     // "Your side" is only true for whoever pays, so the other listener hears who does.
     freight: freightPaidBy.value === listener ? t.freightYou : renderTerm("freightPaidBy", freightPaidBy.value, language),
-    delivery: renderTerm("deliveryDays", deliveryDays.value, language),
+    delivery: deliveryPlace.value ? fill(t.deliveryTo, { delivery, place: deliveryPlace.value }) : delivery,
     ending: t.readBackEnding,
   });
 }
@@ -166,8 +180,14 @@ export function renderAction(state: DealState, action: Action, language: Languag
         old: renderValue(action.ref, action.from, language),
         new: renderValue(action.ref, action.to_value, language),
       });
-    case "ask_missing":
-      return fill(t.missingField, { field: renderMissing(state, action.missing, language) });
+    case "ask_missing": {
+      // Phone calls ask these in plain words ("GST अलग या शामिल?"); the browser demo never asks them.
+      const missing = action.missing;
+      if ("term" in missing && missing.term === "gst") return t.gstQuestion;
+      if ("term" in missing && missing.term === "paymentTerms") return t.paymentQuestion;
+      if ("term" in missing && missing.term === "deliveryPlace") return t.placeQuestion;
+      return fill(t.missingField, { field: renderMissing(state, missing, language) });
+    }
     case "ask_confirm":
       return t.readBackEnding;
     case "ask_what_to_change":

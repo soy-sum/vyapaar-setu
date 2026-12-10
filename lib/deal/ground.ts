@@ -117,6 +117,9 @@ function cardCoversNumbers(extraction: Extraction, text: string): boolean {
   return [...readNumbers(text).firm, ...numbersIn(text).filter((value) => !partOfLarger(value, text))].every((value) => covered.has(value));
 }
 
+/** Letters and digits only, lower case: "Salt Lake, Kolkata" matches "salt lake kolkata". */
+const squeeze = (value: string) => value.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+
 export function groundExtraction(extraction: Extraction, transcript: string): Extraction {
   const text = latinDigits(transcript.normalize("NFC"));
   const units = unitCounts(text);
@@ -135,7 +138,12 @@ export function groundExtraction(extraction: Extraction, transcript: string): Ex
     }];
   }
 
-  const grounded: Extraction = { ...extraction, translation: latinDigits(extraction.translation), items, numbers: "checked" };
+  // A delivery place is kept only if it was said: the model may not supply one from the context or its own ideas.
+  const place = extraction.terms.delivery_place;
+  const placeSaid = place !== null && squeeze(text).includes(squeeze(place));
+  const terms = placeSaid ? extraction.terms : { ...extraction.terms, delivery_place: null };
+
+  const grounded: Extraction = { ...extraction, terms, translation: latinDigits(extraction.translation), items, numbers: "checked" };
   const askAgain = { ...grounded, llm_confidence: Math.min(grounded.llm_confidence, 0.4) };
   // A wrong number on the card cannot be corrected from the card.
   if (!cardNumbersMatch(grounded, text)) return askAgain;

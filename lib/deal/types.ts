@@ -5,6 +5,8 @@ export type Unit = "box" | "kg" | "packet" | "piece";
 export type PriceUnit = `per_${Unit}`;
 export type FreightPayer = Party;
 export type GstMode = "inclusive" | "extra";
+/** How the buyer pays: before dispatch, when the goods arrive, or N days of credit (creditDays). */
+export type PaymentTerms = "advance" | "on_delivery" | "credit";
 
 export type FieldStatus =
   | "empty"
@@ -46,6 +48,10 @@ export interface Terms {
   freightPaidBy: DealField<FreightPayer>;
   deliveryDays: DealField<number>;
   gst: DealField<GstMode>;
+  /** Phone calls (SPEC-phone-calls 14.5); the browser demo never sets them. */
+  paymentTerms: DealField<PaymentTerms>;
+  /** Where the goods go, as spoken (or the buyer's city by default). */
+  deliveryPlace: DealField<string>;
 }
 
 export type TermName = keyof Terms;
@@ -87,6 +93,9 @@ export interface ExtractedTerms {
   freight_paid_by: FreightPayer | null;
   delivery_days: number | null;
   gst: GstMode | null;
+  payment_terms: PaymentTerms | null;
+  /** As spoken, in the speaker's own script; dropped by the ground check if not in the transcript. */
+  delivery_place: string | null;
 }
 
 export interface Extraction {
@@ -125,11 +134,30 @@ export interface Held {
   refs: FieldRef[];
 }
 
+/**
+ * Rules for phone calls (SPEC-phone-calls 14.5). Without them the engine keeps the browser
+ * demo's rules exactly: credit, freight and delivery days are required, GST defaults to extra,
+ * and the person who asked to close is asked for what is missing.
+ */
+export interface DealRules {
+  /** Terms that must be agreed before the read-back. Items (product, size, quantity, rate) always are. */
+  required: TermName[];
+  /** Filled in at the read-back when nobody said otherwise, and read back aloud. */
+  defaults: { freightPaidBy?: FreightPayer; deliveryPlace?: string };
+}
+
+/** GST rate in percent, by catalogue id (from the seller's products). Anything missing is 18%. */
+export type GstRates = Record<string, number>;
+
 /** Lowest prices the seller set, by catalogue id. Anything missing uses the catalogue's floor. Seller only. */
 export type Floors = Record<string, { per_box?: number; per_kg?: number }>;
 
 export interface DealState {
   floors?: Floors;
+  rules?: DealRules;
+  gstRates?: GstRates;
+  /** Required terms the seller chose to leave out (the Skip on the quotation card). */
+  skipped?: TermName[];
   lines: LineItem[];
   terms: Terms;
   history: HistoryEntry[];

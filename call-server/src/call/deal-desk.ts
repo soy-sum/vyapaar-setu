@@ -6,12 +6,19 @@
 // Seller-only lines (floor nudges) are marked private and may only go to the seller's leg.
 
 import { dealContext } from "@/lib/deal/context";
-import { createDeal, didntCatch, processTurn, requestClose } from "@/lib/deal/engine";
+import { createDeal, didntCatch, processTurn, requestClose, skipTerm } from "@/lib/deal/engine";
 import { renderAction, renderTerm, renderValue } from "@/lib/deal/lines";
 import { hasNumbers } from "@/lib/deal/offers";
 import { computeTotals } from "@/lib/deal/pricing";
-import { missingFields } from "@/lib/deal/state";
-import type { Action as DealAction, DealState, Extraction, Floors, Turn as DealTurn } from "@/lib/deal/types";
+import { changedFigures, creditDaysOf, missingFields } from "@/lib/deal/state";
+import type { Action as DealAction, DealRules, DealState, Extraction, Floors, GstRates, TermName, Turn as DealTurn } from "@/lib/deal/types";
+
+/** What a phone call's deal starts with. All optional: without rules, the browser demo's rules apply. */
+export interface DealSetup {
+  floors?: Floors;
+  rules?: DealRules;
+  gstRates?: GstRates;
+}
 import { fill, SETU_LINES } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
 import type { ExtractInput } from "@/lib/providers/types";
@@ -40,7 +47,7 @@ export function answerExtraction(answer: "yes" | "no", transcript: string, liste
     translation_english: answer === "yes" ? "Yes." : "No.",
     intent: answer === "yes" ? "confirm_yes" : "confirm_no",
     items: [],
-    terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null },
+    terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null, payment_terms: null, delivery_place: null },
     llm_confidence: 1,
     notes: "",
     numbers: "checked",
@@ -142,9 +149,25 @@ export class DealDesk {
   private turnNo = 0;
   private readonly languages: Record<Leg, LanguageCode>;
 
-  constructor(languages: Record<Leg, LanguageCode>, private readonly interpreter: Interpreter, floors?: Floors) {
+  /**
+   * `setup`: the seller's floors (private), the phone rules with her defaults (SPEC 14.5), and
+   * GST rates per product. Without rules the browser demo's rules apply.
+   */
+  constructor(languages: Record<Leg, LanguageCode>, private readonly interpreter: Interpreter, setup: DealSetup = {}) {
     this.languages = { ...languages };
-    this.deal = { ...createDeal(), ...(floors ? { floors } : {}) };
+    this.deal = { ...createDeal(), ...setup };
+  }
+
+  /** The seller leaves a required term out (the Skip on the quotation card). */
+  skip(term: TermName): TurnResult {
+    const { state, actions } = skipTerm(this.deal, term);
+    this.deal = state;
+    const outputs = outputsFor(state, actions, this.languages);
+    for (const leg of ["seller", "buyer"] as Leg[]) {
+      const question = actions.filter((a) => a.to === leg && (a.type.startsWith("ask_") || a.type === "read_back")).at(-1);
+      if (question) this.lastQuestion[leg] = question;
+    }
+    return { outputs, expect: null, finish: false };
   }
 
   /** The buyer chose another language in the opening. */
@@ -255,13 +278,29 @@ export class DealDesk {
     return this.record.filter((entry) => entry.visibility === "shared");
   }
 
-  /** Final terms for the app and the quotation, built from the card only (no floors). */
+  /**
+   * Final terms for the app, the deal record and the documents, built from the card only (no
+   * floors): payment and its credit days, delivery place, what is still to agree, and every figure
+   * that changed (old, new, who, when).
+   */
   finalTerms() {
     const { lines, terms, phase } = this.deal;
     return {
       phase,
       lines: lines.map((line) => ({ product: line.product, sizeMm: line.sizeMm, quantity: line.quantity.value, price: line.price.value })),
-      terms: { creditDays: terms.creditDays.value, freightPaidBy: terms.freightPaidBy.value, deliveryDays: terms.deliveryDays.value, gst: terms.gst.value },
+      terms: {
+        creditDays: terms.creditDays.value,
+        freightPaidBy: terms.freightPaidBy.value,
+        deliveryDays: terms.deliveryDays.value,
+        gst: terms.gst.value,
+        paymentTerms: terms.paymentTerms.value,
+        deliveryPlace: terms.deliveryPlace.value,
+      },
+      /** For the bill's due date: advance 0, on delivery the delivery days, credit its days. */
+      creditDays: creditDaysOf(this.deal),
+      stillToAgree: phase === "negotiating" ? missingFields(this.deal) : [],
+      skipped: this.deal.skipped ?? [],
+      changes: changedFigures(this.deal).map(({ ref, from, to, by, at }) => ({ ref, from, to, by, at: new Date(at).toISOString() })),
       totals: computeTotals(this.deal),
     };
   }

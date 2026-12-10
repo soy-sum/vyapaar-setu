@@ -1,4 +1,4 @@
-import { INTENTS, type ExtractedItem, type Extraction, type GstMode, type PriceUnit, type Unit } from "./types";
+import { INTENTS, type ExtractedItem, type Extraction, type GstMode, type PaymentTerms, type PriceUnit, type Unit } from "./types";
 
 export const UNITS: readonly Unit[] = ["box", "kg", "packet", "piece"];
 
@@ -53,6 +53,9 @@ export function parseExtraction(raw: unknown): Extraction {
       freight_paid_by: oneOf(terms.freight_paid_by, ["seller", "buyer"] as const),
       delivery_days: wholeDays(terms.delivery_days),
       gst: oneOf<GstMode>(terms.gst, ["inclusive", "extra"]),
+      payment_terms: oneOf<PaymentTerms>(terms.payment_terms, ["advance", "on_delivery", "credit"]),
+      // A place name, not a sentence: anything long or empty is dropped.
+      delivery_place: text(terms.delivery_place).slice(0, 60) || null,
     },
     llm_confidence: Math.min(1, number(data.llm_confidence, 0) ?? 0),
     notes: text(data.notes),

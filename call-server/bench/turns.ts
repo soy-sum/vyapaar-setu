@@ -35,7 +35,7 @@ export interface BenchTurn {
 const LANG: Record<Party, LanguageCode> = { seller: "hi-IN", buyer: "bn-IN" };
 const other = (side: Party): Party => (side === "seller" ? "buyer" : "seller");
 
-const NO_TERMS = { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null } as const;
+const NO_TERMS = { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null, payment_terms: null, delivery_place: null } as const;
 
 function extraction(text: string, over: Partial<Extraction>): Extraction {
   return {

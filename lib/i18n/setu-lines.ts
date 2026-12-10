@@ -44,9 +44,16 @@ const en = {
 
   units: { box: "box", kg: "kg", packet: "packet", piece: "piece" },
   perUnit: { per_box: "per box", per_kg: "per kg", per_packet: "per packet", per_piece: "per piece" },
+  // Phone calls (SPEC-phone-calls 14.5)
+  paymentAdvance: "payment in advance",
+  paymentOnDelivery: "payment on delivery",
+  deliveryTo: "{delivery} to {place}",
+  gstQuestion: "GST: on top of the price, or included in it?",
+  paymentQuestion: "When is payment? In advance, on delivery, or how many days of credit?",
+  placeQuestion: "Where should the goods be delivered?",
   fields: {
     items: "Product", product: "Product", size: "Size", quantity: "Quantity", price: "Price",
-    creditDays: "Credit", freightPaidBy: "Freight", deliveryDays: "Delivery time", gst: "GST",
+    creditDays: "Credit", freightPaidBy: "Freight", deliveryDays: "Delivery time", gst: "GST", paymentTerms: "Payment", deliveryPlace: "Delivery place",
   },
 };
 
@@ -88,9 +95,16 @@ const hi: SetuLines = {
 
   units: { box: "बॉक्स", kg: "किलो", packet: "पैकेट", piece: "नग" },
   perUnit: { per_box: "प्रति बॉक्स", per_kg: "प्रति किलो", per_packet: "प्रति पैकेट", per_piece: "प्रति नग" },
+  // Phone calls (SPEC-phone-calls 14.5)
+  paymentAdvance: "पेमेंट एडवांस",
+  paymentOnDelivery: "पेमेंट डिलीवरी पर",
+  deliveryTo: "{delivery}, {place}",
+  gstQuestion: "GST अलग या शामिल?",
+  paymentQuestion: "पेमेंट कब तक? एडवांस, डिलीवरी पर, या कितने दिन का क्रेडिट?",
+  placeQuestion: "डिलीवरी कहाँ करनी है?",
   fields: {
     items: "प्रोडक्ट", product: "प्रोडक्ट", size: "साइज़", quantity: "मात्रा", price: "रेट",
-    creditDays: "क्रेडिट", freightPaidBy: "भाड़ा", deliveryDays: "डिलीवरी का समय", gst: "GST",
+    creditDays: "क्रेडिट", freightPaidBy: "भाड़ा", deliveryDays: "डिलीवरी का समय", gst: "GST", paymentTerms: "पेमेंट", deliveryPlace: "डिलीवरी की जगह",
   },
 };
 
@@ -130,9 +144,16 @@ const bn: SetuLines = {
 
   units: { box: "বক্স", kg: "কেজি", packet: "প্যাকেট", piece: "পিস" },
   perUnit: { per_box: "প্রতি বক্স", per_kg: "প্রতি কেজি", per_packet: "প্রতি প্যাকেট", per_piece: "প্রতি পিস" },
+  // Phone calls (SPEC-phone-calls 14.5)
+  paymentAdvance: "পেমেন্ট অ্যাডভান্স",
+  paymentOnDelivery: "পেমেন্ট ডেলিভারিতে",
+  deliveryTo: "{delivery}, {place}",
+  gstQuestion: "GST আলাদা না দামের মধ্যে?",
+  paymentQuestion: "পেমেন্ট কবে? অ্যাডভান্স, ডেলিভারিতে, না কত দিনের ক্রেডিট?",
+  placeQuestion: "ডেলিভারি কোথায় হবে?",
   fields: {
     items: "প্রোডাক্ট", product: "প্রোডাক্ট", size: "সাইজ", quantity: "পরিমাণ", price: "দাম",
-    creditDays: "ক্রেডিট", freightPaidBy: "ভাড়া", deliveryDays: "ডেলিভারির সময়", gst: "GST",
+    creditDays: "ক্রেডিট", freightPaidBy: "ভাড়া", deliveryDays: "ডেলিভারির সময়", gst: "GST", paymentTerms: "পেমেন্ট", deliveryPlace: "ডেলিভারির জায়গা",
   },
 };
 
@@ -173,9 +194,16 @@ const pa: SetuLines = {
 
   units: { box: "ਬਾਕਸ", kg: "ਕਿਲੋ", packet: "ਪੈਕੇਟ", piece: "ਨਗ" },
   perUnit: { per_box: "ਪ੍ਰਤੀ ਬਾਕਸ", per_kg: "ਪ੍ਰਤੀ ਕਿਲੋ", per_packet: "ਪ੍ਰਤੀ ਪੈਕੇਟ", per_piece: "ਪ੍ਰਤੀ ਨਗ" },
+  // Phone calls (SPEC-phone-calls 14.5)
+  paymentAdvance: "ਪੇਮੈਂਟ ਐਡਵਾਂਸ",
+  paymentOnDelivery: "ਪੇਮੈਂਟ ਡਿਲੀਵਰੀ 'ਤੇ",
+  deliveryTo: "{delivery}, {place}",
+  gstQuestion: "GST ਵੱਖਰਾ ਜਾਂ ਸ਼ਾਮਲ?",
+  paymentQuestion: "ਪੇਮੈਂਟ ਕਦੋਂ? ਐਡਵਾਂਸ, ਡਿਲੀਵਰੀ 'ਤੇ, ਜਾਂ ਕਿੰਨੇ ਦਿਨ ਦਾ ਕ੍ਰੈਡਿਟ?",
+  placeQuestion: "ਡਿਲੀਵਰੀ ਕਿੱਥੇ ਕਰਨੀ ਹੈ?",
   fields: {
     items: "ਪ੍ਰੋਡਕਟ", product: "ਪ੍ਰੋਡਕਟ", size: "ਸਾਈਜ਼", quantity: "ਮਾਤਰਾ", price: "ਰੇਟ",
-    creditDays: "ਕ੍ਰੈਡਿਟ", freightPaidBy: "ਭਾੜਾ", deliveryDays: "ਡਿਲੀਵਰੀ ਦਾ ਸਮਾਂ", gst: "GST",
+    creditDays: "ਕ੍ਰੈਡਿਟ", freightPaidBy: "ਭਾੜਾ", deliveryDays: "ਡਿਲੀਵਰੀ ਦਾ ਸਮਾਂ", gst: "GST", paymentTerms: "ਪੇਮੈਂਟ", deliveryPlace: "ਡਿਲੀਵਰੀ ਦੀ ਥਾਂ",
   },
 };
 
@@ -216,9 +244,16 @@ const mr: SetuLines = {
 
   units: { box: "बॉक्स", kg: "किलो", packet: "पॅकेट", piece: "नग" },
   perUnit: { per_box: "प्रति बॉक्स", per_kg: "प्रति किलो", per_packet: "प्रति पॅकेट", per_piece: "प्रति नग" },
+  // Phone calls (SPEC-phone-calls 14.5)
+  paymentAdvance: "पेमेंट आगाऊ",
+  paymentOnDelivery: "पेमेंट डिलिव्हरीवर",
+  deliveryTo: "{delivery}, {place}",
+  gstQuestion: "GST वेगळा की समाविष्ट?",
+  paymentQuestion: "पेमेंट कधी? आगाऊ, डिलिव्हरीवर, की किती दिवसांचे क्रेडिट?",
+  placeQuestion: "डिलिव्हरी कुठे करायची?",
   fields: {
     items: "प्रॉडक्ट", product: "प्रॉडक्ट", size: "साइज", quantity: "प्रमाण", price: "दर",
-    creditDays: "क्रेडिट", freightPaidBy: "भाडे", deliveryDays: "डिलिव्हरीची वेळ", gst: "GST",
+    creditDays: "क्रेडिट", freightPaidBy: "भाडे", deliveryDays: "डिलिव्हरीची वेळ", gst: "GST", paymentTerms: "पेमेंट", deliveryPlace: "डिलिव्हरीचे ठिकाण",
   },
 };
 
@@ -259,9 +294,16 @@ const kn: SetuLines = {
 
   units: { box: "ಬಾಕ್ಸ್", kg: "ಕಿಲೋ", packet: "ಪ್ಯಾಕೆಟ್", piece: "ಪೀಸ್" },
   perUnit: { per_box: "ಪ್ರತಿ ಬಾಕ್ಸ್‌ಗೆ", per_kg: "ಪ್ರತಿ ಕಿಲೋಗೆ", per_packet: "ಪ್ರತಿ ಪ್ಯಾಕೆಟ್‌ಗೆ", per_piece: "ಪ್ರತಿ ಪೀಸ್‌ಗೆ" },
+  // Phone calls (SPEC-phone-calls 14.5)
+  paymentAdvance: "ಮುಂಗಡ ಪಾವತಿ",
+  paymentOnDelivery: "ಡೆಲಿವರಿಯಲ್ಲಿ ಪಾವತಿ",
+  deliveryTo: "{delivery}, {place}",
+  gstQuestion: "GST ಬೇರೆ ಅಥವಾ ಸೇರಿದೆಯೇ?",
+  paymentQuestion: "ಪಾವತಿ ಯಾವಾಗ? ಮುಂಗಡ, ಡೆಲಿವರಿಯಲ್ಲಿ, ಅಥವಾ ಎಷ್ಟು ದಿನಗಳ ಕ್ರೆಡಿಟ್?",
+  placeQuestion: "ಡೆಲಿವರಿ ಎಲ್ಲಿ ಮಾಡಬೇಕು?",
   fields: {
     items: "ಪ್ರಾಡಕ್ಟ್", product: "ಪ್ರಾಡಕ್ಟ್", size: "ಸೈಜ್", quantity: "ಪ್ರಮಾಣ", price: "ದರ",
-    creditDays: "ಕ್ರೆಡಿಟ್", freightPaidBy: "ಸಾಗಣೆ ವೆಚ್ಚ", deliveryDays: "ಡೆಲಿವರಿ ಸಮಯ", gst: "GST",
+    creditDays: "ಕ್ರೆಡಿಟ್", freightPaidBy: "ಸಾಗಣೆ ವೆಚ್ಚ", deliveryDays: "ಡೆಲಿವರಿ ಸಮಯ", gst: "GST", paymentTerms: "ಪಾವತಿ", deliveryPlace: "ಡೆಲಿವರಿ ಸ್ಥಳ",
   },
 };
 

@@ -3,15 +3,43 @@
 // service-role key, which never leaves the server; RLS blocks the public key entirely.
 
 import { CATALOGUE } from "@/lib/catalogue";
-import type { Floors } from "@/lib/deal/types";
+import type { Floors, GstRates } from "@/lib/deal/types";
 import { isLanguageCode, type LanguageCode } from "@/lib/languages";
 import type { DealStatus } from "./deal-status";
 
 /** The one seller of the demo (seed.sql). Kept as a column everywhere so login can come later. */
 export const DEMO_SELLER_ID = "00000000-0000-4000-8000-000000000001";
 
-export interface Seller { id: string; name: string; phone: string | null; language: LanguageCode; created_at: string }
-export interface Buyer { id: string; seller_id: string; name: string; phone: string; language: LanguageCode; language_confirmed: boolean; created_at: string }
+export interface Seller {
+  id: string;
+  name: string;
+  phone: string | null;
+  language: LanguageCode;
+  /** M6.1–M6.2: for bills and the call's defaults (SPEC 14.2, 14.5). */
+  business_name?: string | null;
+  city?: string | null;
+  state?: string | null;
+  gstin?: string | null;
+  certifications?: string | null;
+  bill_type?: "tax_invoice" | "estimate";
+  default_gst_rate?: number;
+  default_payment_terms?: string | null;
+  default_freight_payer?: "buyer" | "seller";
+  default_validity_days?: number;
+  created_at: string;
+}
+export interface Buyer {
+  id: string;
+  seller_id: string;
+  name: string;
+  phone: string;
+  language: LanguageCode;
+  language_confirmed: boolean;
+  company?: string | null;
+  city?: string | null;
+  state?: string | null;
+  created_at: string;
+}
 export interface Product {
   id: string;
   seller_id: string;
@@ -21,6 +49,9 @@ export interface Product {
   box_weight_kg: number | null;
   floor_price_paise: number;
   list_price_paise: number | null;
+  hsn_code?: string | null;
+  /** Percent; null uses the seller's default_gst_rate. */
+  gst_rate?: number | null;
   created_at: string;
 }
 /** One negotiation with a buyer (SPEC 14.2). It may take several calls. */
@@ -161,7 +192,7 @@ export class Db {
   seller(id = DEMO_SELLER_ID) {
     return this.one<Seller>(`sellers?id=eq.${encodeURIComponent(id)}&select=*`);
   }
-  updateSeller(patch: Partial<Pick<Seller, "name" | "phone" | "language">>, id = DEMO_SELLER_ID) {
+  updateSeller(patch: Partial<Pick<Seller, "name" | "phone" | "language" | "state" | "city">>, id = DEMO_SELLER_ID) {
     return this.update<Seller>("sellers", id, patch);
   }
   buyers(sellerId = DEMO_SELLER_ID) {
@@ -170,10 +201,10 @@ export class Db {
   buyer(id: string) {
     return this.one<Buyer>(`buyers?id=eq.${encodeURIComponent(id)}&select=*`);
   }
-  addBuyer(row: Pick<Buyer, "name" | "phone" | "language">, sellerId = DEMO_SELLER_ID) {
+  addBuyer(row: Pick<Buyer, "name" | "phone" | "language"> & Partial<Pick<Buyer, "city" | "state">>, sellerId = DEMO_SELLER_ID) {
     return this.insert<Buyer>("buyers", { ...row, seller_id: sellerId });
   }
-  updateBuyer(id: string, patch: Partial<Pick<Buyer, "name" | "phone" | "language" | "language_confirmed">>) {
+  updateBuyer(id: string, patch: Partial<Pick<Buyer, "name" | "phone" | "language" | "language_confirmed" | "city" | "state">>) {
     return this.update<Buyer>("buyers", id, patch);
   }
   products(sellerId = DEMO_SELLER_ID) {
@@ -276,6 +307,16 @@ export const ENGINE_PRODUCTS = CATALOGUE.map((item) => ({ id: item.id, name: ite
 
 export function engineItemFor(product: Pick<Product, "name" | "size_grade">) {
   return CATALOGUE.find((item) => item.grade === product.name.trim().toUpperCase() && String(item.sizeMm) === String(Number(product.size_grade))) ?? null;
+}
+
+/** GST rate per product in percent, for the deal engine: the product's own, else the seller's default. */
+export function gstRatesFrom(products: Product[], sellerDefault = 18): GstRates {
+  const rates: GstRates = {};
+  for (const product of products) {
+    const item = engineItemFor(product);
+    if (item) rates[item.id] = product.gst_rate ?? sellerDefault;
+  }
+  return rates;
 }
 
 /** The seller's floors from her catalogue, in the shape the deal engine takes. Seller only. */

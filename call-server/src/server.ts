@@ -19,7 +19,9 @@ import { SarvamSpeech, type Speech } from "./call/speech.js";
 import { LlmProvider } from "@/lib/providers/llm";
 import type { Interpreter } from "./call/deal-desk.js";
 import { modelsFromEnv, RacingInterpreter } from "./call/race.js";
-import { CallRecorder, dealForCall, loadParties, StartError } from "./calls.js";
+import { CallRecorder, dealForCall, loadParties, StartError, type DealContext } from "./calls.js";
+import type { DealSetup } from "./call/deal-desk.js";
+import { phoneRules } from "@/lib/deal/state";
 import { BrowserLegs, TelephonyRouter } from "./browser/legs.js";
 import { isOpen } from "./call/coordinator.js";
 import type { SessionHooks } from "./call/session.js";
@@ -220,11 +222,17 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         let seller: Person | null;
         let buyer: Person | null;
         let floors: Floors | undefined;
+        // Phone rules (SPEC 14.5). Without a database: freight defaults to the buyer, the place is asked.
+        let dealSetup: Omit<DealSetup, "floors"> = { rules: phoneRules({ freightPaidBy: "buyer" }) };
+        let returningBuyer = false;
+        let dealContext: DealContext | undefined;
         let buyerId: string | null = null;
         if (typeof body.buyerId === "string") {
           if (!db) return json(res, 503, { error: "KEY_NOT_SET", missing: ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"] });
           const parties = await loadParties(db, body.buyerId, undefined, { sellerPhoneOptional: app });
-          ({ seller, buyer, floors, buyerId } = parties);
+          ({ seller, buyer, floors, buyerId, returningBuyer } = parties);
+          dealSetup = parties.setup;
+          dealContext = parties.context;
         } else {
           seller = readPerson(body.seller, "hi-IN", app);
           buyer = readPerson(body.buyer, "bn-IN");
@@ -252,7 +260,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         if (db && buyerId) {
           const deal = await dealForCall(db, { sellerId: DEMO_SELLER_ID, buyerId, buyerName: buyer.name, dealId: typeof body.dealId === "string" ? body.dealId : undefined });
           const call = await db.createCall({ deal_id: deal.id, seller_id: DEMO_SELLER_ID, buyer_id: buyerId, path: app ? "app" : "phone", session_id: id, status: "dialing_seller" });
-          recorder = new CallRecorder(db, call, deal, log);
+          recorder = new CallRecorder(db, call, deal, log, dealContext);
         }
         const joinToken = app ? browser.register(id) : null;
         const saved = recorder?.hooks();
@@ -264,7 +272,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
             if (app && current) browser.notify(id, { type: "phase", phase, open: isOpen(current.state, "seller") });
           },
         };
-        const session = new CallSession(id, seller, buyer, { phone: telephony, speech, interpreter, log, floors, hooks });
+        const session = new CallSession(id, seller, buyer, { phone: telephony, speech, interpreter, log, floors, dealSetup, returningBuyer, hooks });
         sessions.set(id, session);
         session.whenEnded((reason) => {
           if (app) browser.notify(id, { type: "ended", reason });

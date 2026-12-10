@@ -118,10 +118,10 @@ async function confirmedDeal() {
   const { processTurn, requestClose, createDeal } = await import("@/lib/deal/engine");
   const ext = (over: object) => ({
     transcript_clean: "x", translation: "x", translation_english: "x", intent: "offer", items: [],
-    terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null }, llm_confidence: 1, notes: "", numbers: "checked", ...over,
+    terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null, payment_terms: null, delivery_place: null }, llm_confidence: 1, notes: "", numbers: "checked", ...over,
   });
   const item = { product_code: "E6013", size_mm: 2.5, quantity: 50, quantity_unit: "box", price: 1480, price_unit: "per_box", raw_number_text: "" };
-  let deal = processTurn(createDeal(), { id: "1", party: "seller", at: 0, extraction: ext({ items: [item], terms: { credit_days: 30, freight_paid_by: "buyer", delivery_days: 7, gst: null } }) as never }).state;
+  let deal = processTurn(createDeal(), { id: "1", party: "seller", at: 0, extraction: ext({ items: [item], terms: { credit_days: 30, freight_paid_by: "buyer", delivery_days: 7, gst: null, payment_terms: null, delivery_place: null } }) as never }).state;
   deal = requestClose(deal, "buyer").state;
   for (const party of ["seller", "buyer"] as const) deal = processTurn(deal, { id: party, party, at: 0, extraction: ext({ intent: "confirm_yes" }) as never }).state;
   expect(deal.phase).toBe("confirmed");
@@ -248,7 +248,14 @@ describe("POST /calls/start with a buyer id", () => {
 /** A finished call's summary, as CallSession.summary() gives it. */
 function finished(consent: boolean, lines: unknown[] = [], creditDays: number | null = null) {
   return {
-    summary: () => ({ buyer: { consent, language: "bn-IN" }, deal: { phase: "negotiating", lines, terms: { creditDays, freightPaidBy: null, deliveryDays: null, gst: null }, totals: null } }),
+    summary: () => ({
+      buyer: { consent, language: "bn-IN" },
+      deal: {
+        phase: "negotiating", lines, totals: null,
+        terms: { creditDays, freightPaidBy: null, deliveryDays: null, gst: null, paymentTerms: null, deliveryPlace: null },
+        creditDays, stillToAgree: [{ term: "gst" }], skipped: [], changes: [],
+      },
+    }),
   } as unknown as CallSession;
 }
 
@@ -259,7 +266,12 @@ describe("deals (M6.1)", () => {
     const db = new FakeDb();
     await new CallRecorder(db as unknown as Db, ROW, DEAL, silentLog).finish(finished(true, [line], 30), "buyer_hung_up", null, "b1");
     expect(db.updates[0]).toMatchObject({ status: "not_confirmed", end_reason: "buyer_hung_up" });
-    expect(db.dealUpdates).toEqual([{ terms: expect.objectContaining({ lines: [line] }), credit_days: 30, title: "E6013 2.5 mm · 50 box" }]);
+    expect(db.dealUpdates).toEqual([{
+      terms: expect.objectContaining({ lines: [line], validityDays: 7, gstType: null }),
+      still_to_agree: [{ term: "gst" }],
+      credit_days: 30,
+      title: "E6013 2.5 mm · 50 box",
+    }]);
     expect(db.buyerUpdates).toEqual([{ language: "bn-IN", language_confirmed: true }]);
   });
 

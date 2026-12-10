@@ -4,7 +4,7 @@
 
 import { canReuseUnit, catalogueFor, floorIn, suggestedUnit } from "./pricing";
 import {
-  allRefs, createDeal, emptyField, getField, getLine, isLocked, missingFields, sameRef, sameValue, settled,
+  allRefs, askedParty, createDeal, emptyField, getField, getLine, isLocked, missingFields, sameRef, sameValue, settled,
 } from "./state";
 import {
   otherParty,
@@ -16,7 +16,7 @@ import {
 export { createDeal };
 
 const MIN_CONFIDENCE = 0.5;
-const NO_TERMS: ExtractedTerms = { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null };
+const NO_TERMS: ExtractedTerms = { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null, payment_terms: null, delivery_place: null };
 
 type PendingOf<K extends Pending["kind"]> = Extract<Pending, { kind: K }>;
 type NewPending = Pending extends infer P ? (P extends Pending ? Omit<P, "id" | "party"> : never) : never;
@@ -79,7 +79,11 @@ export function processTurn(previous: DealState, turn: Turn): EngineResult {
   }
 
   // A change or a new line after the read-back means both sides must confirm again.
-  const changed = allRefs(state).some((ref) => ["heard", "empty"].includes(getField(state, ref).status));
+  // "Empty" here means a new line; a term nobody uses (or the seller skipped) stays empty and is no change.
+  const changed = allRefs(state).some((ref) => {
+    const { status } = getField(state, ref);
+    return status === "heard" || (status === "empty" && "lineId" in ref);
+  });
   if (state.phase !== "negotiating" && changed) {
     state.phase = "negotiating";
     state.confirmations = { seller: false, buyer: false };
@@ -238,6 +242,8 @@ const TERM_KEYS: [TermName, keyof ExtractedTerms][] = [
   ["freightPaidBy", "freight_paid_by"],
   ["deliveryDays", "delivery_days"],
   ["gst", "gst"],
+  ["paymentTerms", "payment_terms"],
+  ["deliveryPlace", "delivery_place"],
 ];
 
 const hasTerms = (terms: ExtractedTerms) => Object.values(terms).some((value) => value !== null);
@@ -549,21 +555,53 @@ function askNext({ state, turn, actions }: Work, party: Party = turn.party) {
 
 function tryReadBack({ state, turn, actions }: Work, changed: boolean) {
   if (state.phase !== "negotiating" || !state.closingBy) return;
+  // Phone calls: unsaid optional terms take the seller's defaults (read back aloud, so either side can object).
+  if (state.rules) applyDefaults(state);
   const [missing] = missingFields(state);
   if (missing) {
-    if (changed || turn.party === state.closingBy) {
+    const party = askedParty(state, missing) ?? state.closingBy;
+    if (changed || turn.party === state.closingBy || turn.party === party) {
       state.asked = missing;
-      actions.push({ type: "ask_missing", to: state.closingBy, missing });
+      actions.push({ type: "ask_missing", to: party, missing });
     }
     return;
   }
   // Prices are quoted before GST unless someone says otherwise; the read-back says so aloud.
+  // On a phone call GST is asked instead (it is required there), so this never applies.
   if (state.terms.gst.value === null) state.terms.gst.value = "extra";
-  for (const ref of allRefs(state)) getField(state, ref).status = "awaiting_confirmation";
+  // A term nobody set (a skipped one, or one the browser demo does not use) stays empty.
+  for (const ref of allRefs(state)) if (getField(state, ref).value !== null) getField(state, ref).status = "awaiting_confirmation";
   state.phase = "awaiting_confirmation";
   state.confirmations = { seller: false, buyer: false };
   state.closingBy = null;
   actions.push({ type: "read_back", to: "seller" }, { type: "read_back", to: "buyer" });
+}
+
+/** Fills unsaid optional terms with the seller's defaults; nothing that was said is touched. */
+function applyDefaults(state: DealState) {
+  const { defaults } = state.rules!;
+  if (state.terms.freightPaidBy.value === null && defaults.freightPaidBy) {
+    state.terms.freightPaidBy.value = defaults.freightPaidBy;
+    state.terms.freightPaidBy.status = "heard";
+  }
+  if (state.terms.deliveryPlace.value === null && defaults.deliveryPlace) {
+    state.terms.deliveryPlace.value = defaults.deliveryPlace;
+    state.terms.deliveryPlace.status = "heard";
+  }
+}
+
+/**
+ * The seller leaves a required term out (the Skip on the quotation card, SPEC 14.6). Phone calls
+ * only; if that was all that was missing, the read-back starts.
+ */
+export function skipTerm(previous: DealState, term: TermName): EngineResult {
+  const state = structuredClone(previous);
+  if (!state.rules?.required.includes(term) || state.phase !== "negotiating") return { state, actions: [] };
+  state.skipped = [...new Set([...(state.skipped ?? []), term])];
+  if (state.asked && "term" in state.asked && state.asked.term === term) state.asked = null;
+  const work = newWork(state, closeButtonTurn("seller"));
+  if (state.closingBy && state.pending.length === 0) tryReadBack(work, true);
+  return { state, actions: work.actions };
 }
 
 function reopen(work: Work): EngineResult {
@@ -595,7 +633,7 @@ function reopen(work: Work): EngineResult {
 function maybeConfirm({ state, actions }: Work) {
   if (state.phase !== "awaiting_confirmation" || state.pending.length > 0) return;
   if (!state.confirmations.seller || !state.confirmations.buyer) return;
-  for (const ref of allRefs(state)) getField(state, ref).status = "confirmed";
+  for (const ref of allRefs(state)) if (getField(state, ref).value !== null) getField(state, ref).status = "confirmed";
   state.phase = "confirmed";
   actions.push({ type: "deal_confirmed", to: "seller" }, { type: "deal_confirmed", to: "buyer" });
 }
@@ -607,7 +645,7 @@ function closeButtonTurn(party: Party): Turn {
     at: 0,
     extraction: {
       transcript_clean: "", translation: "", translation_english: "", intent: "close", items: [],
-      terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null },
+      terms: { ...NO_TERMS },
       llm_confidence: 1, notes: "", numbers: "checked",
     },
   };

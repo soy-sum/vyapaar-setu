@@ -522,7 +522,7 @@ describe("untrusted interpreter output", () => {
       terms: { credit_days: 30.5, freight_paid_by: "us", delivery_days: "7", gst: "extra" },
     });
     expect(items[0]).toMatchObject({ product_code: "E6013", size_mm: 3.15, price: null, price_unit: null, quantity: null, quantity_unit: null });
-    expect(terms).toEqual({ credit_days: null, freight_paid_by: null, delivery_days: 7, gst: "extra" });
+    expect(terms).toEqual({ credit_days: null, freight_paid_by: null, delivery_days: 7, gst: "extra", payment_terms: null, delivery_place: null });
   });
 });
 

@@ -308,3 +308,21 @@ describe("slow interpretation", () => {
     expect(r.state.phase).toBe("listening");
   });
 });
+
+describe("returning buyer (SPEC 14.4)", () => {
+  it("skips the language check: one line with the AI note and consent", () => {
+    const r = runPlayed([{ type: "start" }, { type: "leg", leg: "seller", event: "connected" }, { type: "leg", leg: "buyer", event: "connected" }], initialState("bn-IN", true));
+    expect(kinds(r.actions)).toEqual(["dial:seller", "say:seller:callingBuyer", "dial:buyer", "say:seller:buyerAnswered", "say:buyer:returningConsent"]);
+    expect(r.state.phase).toBe("buyer_consent");
+    const yes = runPlayed([{ type: "transcript", leg: "buyer", text: "", digit: "1" }], r.state);
+    expect(yes.state).toMatchObject({ phase: "listening", consent: true, buyerLanguage: "bn-IN" });
+  });
+
+  it("asks again with the same short line, and a no still ends the call politely", () => {
+    const r = runPlayed([{ type: "start" }, { type: "leg", leg: "seller", event: "connected" }, { type: "leg", leg: "buyer", event: "connected" }], initialState("bn-IN", true));
+    const unclear = runPlayed([{ type: "transcript", leg: "buyer", text: "কী?" }], r.state);
+    expect(kinds(unclear.actions)[0]).toBe("say:buyer:returningConsent");
+    const no = run([{ type: "transcript", leg: "buyer", text: "না" }], r.state);
+    expect(kinds(no.actions)).toEqual(["say:buyer:consentDeclined", "say:seller:buyerDeclined"]);
+  });
+});

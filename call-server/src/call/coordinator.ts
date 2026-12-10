@@ -69,6 +69,8 @@ export interface CoordinatorState {
   tries: number;
   /** Which language question was asked last. */
   languagePrompt: "languageCheck" | "languageChoices";
+  /** A buyer whose language is confirmed: no language check, a one-line AI note with consent (SPEC 14.4). */
+  returning: boolean;
   /** null until the buyer answers the consent question. */
   consent: boolean | null;
   nextId: number;
@@ -100,10 +102,10 @@ export type Action =
 
 export const other = (leg: Leg): Leg => (leg === "seller" ? "buyer" : "seller");
 
-export function initialState(buyerLanguage: LanguageCode = "bn-IN"): CoordinatorState {
+export function initialState(buyerLanguage: LanguageCode = "bn-IN", returning = false): CoordinatorState {
   return {
     phase: "idle", turn: null, playing: [], connected: [], endReason: null, pendingEnd: null, expect: null,
-    buyerLanguage, choices: languageChoices(buyerLanguage), tries: 0, languagePrompt: "languageCheck", consent: null, nextId: 1,
+    buyerLanguage, choices: languageChoices(buyerLanguage), tries: 0, languagePrompt: "languageCheck", consent: null, returning, nextId: 1,
   };
 }
 
@@ -183,11 +185,17 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
           actions.push({ type: "dial", leg: "buyer" });
         } else if (leg === "buyer" && s.phase === "dialing_buyer") {
           // Disclosure and language first; the seller is told what is happening meanwhile.
-          s.phase = "buyer_language";
+          // A returning buyer, language already confirmed, hears one line: AI note and consent.
           s.tries = 0;
           s.playing = [];
           say("seller", "buyerAnswered");
-          askLanguage("languageCheck");
+          if (s.returning) {
+            s.phase = "buyer_consent";
+            say("buyer", "returningConsent");
+          } else {
+            s.phase = "buyer_language";
+            askLanguage("languageCheck");
+          }
         }
         break;
       }
@@ -241,7 +249,7 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
             s.consent = false;
             endAfter("buyer", "consentDeclined", "buyer_declined", ["seller", "buyerDeclined"]);
           } else {
-            say("buyer", s.tries >= 2 ? "keypadHint" : "consent");
+            say("buyer", s.tries >= 2 ? "keypadHint" : s.returning ? "returningConsent" : "consent");
           }
         }
         break;

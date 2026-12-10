@@ -44,6 +44,8 @@ export const EXTRACTION_SCHEMA = object({
     freight_paid_by: nullable(choice(["seller", "buyer"])),
     delivery_days: nullable({ type: "number" }),
     gst: nullable(choice(["inclusive", "extra"])),
+    payment_terms: nullable(choice(["advance", "on_delivery", "credit"])),
+    delivery_place: nullable({ type: "string" }),
   }),
   llm_confidence: { type: "number" },
   notes: { type: "string" },
@@ -69,6 +71,9 @@ Vocabulary
 - Sizes: 2.5, dhai, আড়াই = 2.5. 3.15, three fifteen, teen point ek paanch, তিন পয়েন্ট এক পাঁচ = 3.15.
 - Units: peti, dabba, box, বক্স, বাক্স = box. kilo, kg, কেজি, কিলো = kg. Use packet and piece only when those are said. A dozen is not a unit here: put it in notes and leave the unit null.
 - credit, udhaar, payment time = credit_days. freight, bhada, ভাড়া, transport = freight_paid_by: "I will pay" means the speaker's own side. delivery time = delivery_days. One week is 7 days, one month is 30 days.
+- payment_terms: advance, pehle payment, অগ্রিম, অ্যাডভান্স = advance. payment on delivery, maal milne par, ডেলিভারিতে = on_delivery. credit or udhaar with or without days = credit (put the days in credit_days only if said).
+- gst: GST alag, upar se, extra, plus GST, আলাদা = extra. GST shamil, including GST, inclusive, সহ, মধ্যে = inclusive. Only when GST is talked about.
+- delivery_place: the town or place where the goods should be delivered, copied exactly as spoken and in the speaker's own script (Kolkata said as কলকাতা stays কলকাতা). Null unless a delivery place is said.
 
 Translation
 - translation is in the listener's language, in the first person, as the speaker would say it. Same meaning and tone; add, drop and soften nothing.

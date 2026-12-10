@@ -69,7 +69,7 @@ const item = (over: Partial<ExtractedItem>): ExtractedItem => ({
 function extraction(over: Partial<Extraction>): Extraction {
   return {
     transcript_clean: "", translation: "", translation_english: "", intent: "offer", items: [],
-    terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null },
+    terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: null, payment_terms: null, delivery_place: null },
     llm_confidence: 0.95, notes: "", numbers: "checked", ...over,
   };
 }
@@ -91,8 +91,8 @@ const DEAL: Record<string, Partial<Extraction>> = {
   "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।": { intent: "request", items: [item({ product_code: "E6013", size_mm: 2.5, quantity: 50, quantity_unit: "box" })] },
   "रेट चौदह सौ अस्सी।": { intent: "offer", items: [item({ price: 1480 })] },
   "प्रति बॉक्स।": { intent: "clarification_answer", items: [item({ price_unit: "per_box" })] },
-  "চোদ্দশো টাকা বাক্স, তিরিশ দিনের ক্রেডিট।": { intent: "counter_offer", items: [item({ price: 1400, price_unit: "per_box" })], terms: { credit_days: 30, freight_paid_by: null, delivery_days: null, gst: null } },
-  "चौदह सौ अस्सी फाइनल। भाड़ा आपका, डिलीवरी सात दिन में।": { intent: "counter_offer", items: [item({ price: 1480, price_unit: "per_box" })], terms: { credit_days: null, freight_paid_by: "buyer", delivery_days: 7, gst: null } },
+  "চোদ্দশো টাকা বাক্স, তিরিশ দিনের ক্রেডিট।": { intent: "counter_offer", items: [item({ price: 1400, price_unit: "per_box" })], terms: { credit_days: 30, freight_paid_by: null, delivery_days: null, gst: null, payment_terms: null, delivery_place: null } },
+  "चौदह सौ अस्सी फाइनल। भाड़ा आपका, डिलीवरी सात दिन में।": { intent: "counter_offer", items: [item({ price: 1480, price_unit: "per_box" })], terms: { credit_days: null, freight_paid_by: "buyer", delivery_days: 7, gst: null, payment_terms: null, delivery_place: null } },
   "ঠিক আছে, ডিল ফাইনাল করুন।": { intent: "close" },
 };
 
@@ -434,5 +434,35 @@ describe("yes and no", () => {
     expect(yesNo("हाँ, 45 दिन क्रेडिट")).toBeNull();
     expect(yesNo("नहीं, क्रेडिट चाहिए")).toBeNull();
     expect(yesNo("")).toBeNull();
+  });
+});
+
+describe("phone rules on a call (M6.2)", () => {
+  it("asks the seller about GST before the read-back, in plain words", async () => {
+    const { phoneRules } = await import("@/lib/deal/state");
+    const script = {
+      "पचास बॉक्स 6013 ढाई, चौदह सौ अस्सी प्रति बॉक्स, एडवांस पेमेंट, सात दिन में डिलीवरी।": {
+        items: [item({ product_code: "E6013", size_mm: 2.5, quantity: 50, quantity_unit: "box", price: 1480, price_unit: "per_box" })],
+        terms: { credit_days: null, freight_paid_by: null, delivery_days: 7, gst: null, payment_terms: "advance" as const, delivery_place: null },
+      },
+      "ঠিক আছে, ডিল ফাইনাল।": { intent: "close" as const },
+      "GST अलग।": { intent: "clarification_answer" as const, terms: { credit_days: null, freight_paid_by: null, delivery_days: null, gst: "extra" as const, payment_terms: null, delivery_place: null } },
+    };
+    const phone = new FakePhone();
+    const speech = new FakeSpeech();
+    const session = new CallSession("s1", SELLER, BUYER, {
+      phone, speech, interpreter: new ScriptedInterpreter(script), log: silentLog, interpretTimeoutMs: 50, markGraceMs: 30,
+      dealSetup: { rules: phoneRules({ freightPaidBy: "buyer", deliveryPlace: "Kolkata" }) },
+    });
+    phone.session = session;
+    const env = { phone, speech, session };
+    await connect(env);
+    await say(env, "seller", "पचास बॉक्स 6013 ढाई, चौदह सौ अस्सी प्रति बॉक्स, एडवांस पेमेंट, सात दिन में डिलीवरी।");
+    const asked = await say(env, "buyer", "ঠিক আছে, ডিল ফাইনাল।");
+    expect(asked.seller.at(-1)).toBe("GST अलग या शामिल?");
+    const readBack = await say(env, "seller", "GST अलग।");
+    expect(readBack.seller.at(-1)).toMatch(/पेमेंट एडवांस.*डिलीवरी 7 दिन में, Kolkata/);
+    expect(readBack.buyer.at(-1)).toMatch(/পেমেন্ট অ্যাডভান্স/);
+    expect(session.desk.finalTerms()).toMatchObject({ creditDays: 0, terms: { paymentTerms: "advance", deliveryPlace: "Kolkata", freightPaidBy: "buyer" } });
   });
 });

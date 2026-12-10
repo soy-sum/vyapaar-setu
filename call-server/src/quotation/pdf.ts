@@ -132,9 +132,11 @@ export function quotationPdf(quotation: Quotation, language: LanguageCode, meta:
   doc.moveDown(0.2);
   row(labels.total, formatINR(quotation.total), { bold: true, size: 15 });
   rule();
-  write(renderTerm("creditDays", quotation.creditDays, language), { x: 48, width });
+  const payment = quotation.paymentTerms === "advance" || quotation.paymentTerms === "on_delivery" ? renderTerm("paymentTerms", quotation.paymentTerms, language) : renderTerm("creditDays", quotation.creditDays, language);
+  write(payment, { x: 48, width });
   write(renderTerm("freightPaidBy", quotation.freightPaidBy, language), { x: 48, width });
-  write(renderTerm("deliveryDays", quotation.deliveryDays, language), { x: 48, width });
+  const delivery = renderTerm("deliveryDays", quotation.deliveryDays, language);
+  write(quotation.deliveryPlace ? `${delivery}, ${quotation.deliveryPlace}` : delivery, { x: 48, width });
   doc.moveDown(0.8);
   const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(quotation.confirmedAt);
   write(fill(labels.confirmedAt, { time }), { color: "#555555", size: 10, x: 48, width });

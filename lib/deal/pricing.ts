@@ -1,5 +1,5 @@
 import { CATALOGUE, GST_RATE, type CatalogueItem } from "@/lib/catalogue";
-import type { DealState, Floors, LineItem, Price, PriceUnit, Unit } from "./types";
+import type { DealState, Floors, GstRates, LineItem, Price, PriceUnit, Unit } from "./types";
 
 /** SPEC 6.2: how close a price must be to a list price to be taken for that unit. */
 export const PLAUSIBLE_RANGE = 0.3;
@@ -81,16 +81,29 @@ export interface Totals {
   total: number;
 }
 
-/** Null until every line can be priced exactly. Subtotal excludes GST only when GST is extra. */
-export function computeTotals(state: Pick<DealState, "lines" | "terms">): Totals | null {
+/** A line's GST rate as a fraction: the seller's rate for that product, else 18%. */
+export function gstRateOf(line: Pick<LineItem, "product" | "sizeMm">, rates: GstRates = {}): number {
+  const item = catalogueFor(line);
+  const percent = item ? rates[item.id] : undefined;
+  return percent !== undefined ? percent / 100 : GST_RATE;
+}
+
+/**
+ * Null until every line can be priced exactly. Subtotal excludes GST only when GST is extra.
+ * Each line takes its product's GST rate (phone calls pass the seller's rates; otherwise 18%).
+ */
+export function computeTotals(state: Pick<DealState, "lines" | "terms"> & { gstRates?: GstRates }): Totals | null {
   if (state.lines.length === 0) return null;
+  const inclusive = state.terms.gst.value === "inclusive";
   let subtotal = 0;
+  let gst = 0;
   for (const line of state.lines) {
     const amount = linePaise(line);
     if (amount === null) return null;
+    const rate = gstRateOf(line, state.gstRates);
     subtotal += amount;
+    gst += inclusive ? amount - amount / (1 + rate) : amount * rate;
   }
-  const inclusive = state.terms.gst.value === "inclusive";
-  const gst = Math.round(inclusive ? subtotal - subtotal / (1 + GST_RATE) : subtotal * GST_RATE);
+  gst = Math.round(gst);
   return { subtotal: subtotal / 100, gst: gst / 100, total: (inclusive ? subtotal : subtotal + gst) / 100 };
 }

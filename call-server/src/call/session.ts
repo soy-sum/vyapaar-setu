@@ -12,7 +12,7 @@ import { isOpen, initialState, other, step, type Action, type CoordinatorEvent, 
 import { optionsText, PHRASES_FOR, phraseText, type PhraseKey } from "./phrases.js";
 import { rms } from "../audio.js";
 import type { Listener, Speech, Voice } from "./speech.js";
-import { DealDesk, type Interpreter, type RecordEntry } from "./deal-desk.js";
+import { DealDesk, type DealSetup, type Interpreter, type RecordEntry } from "./deal-desk.js";
 import type { Floors } from "@/lib/deal/types";
 
 export interface Person {
@@ -28,6 +28,10 @@ export interface SessionDeps {
   log: Log;
   /** The seller's own floor prices; the catalogue's are used for anything missing. Seller only. */
   floors?: Floors;
+  /** Phone rules with the seller's defaults, and GST rates per product (SPEC 14.5). */
+  dealSetup?: Omit<DealSetup, "floors">;
+  /** A buyer whose language is confirmed: shorter opening, no language check (SPEC 14.4). */
+  returningBuyer?: boolean;
   /**
    * The last-resort deadline for interpreting one turn, after which the speaker is asked to
    * repeat (SPEC 14.9, agreed 10 Dec: 6 s). Slowness is handled before that by the backup model
@@ -86,8 +90,8 @@ export class CallSession {
     this.seller = { ...seller };
     this.buyer = { ...buyer };
     this.savedBuyerLanguage = buyer.language;
-    this.state = initialState(buyer.language);
-    this.desk = new DealDesk({ seller: seller.language, buyer: buyer.language }, deps.interpreter, deps.floors);
+    this.state = initialState(buyer.language, deps.returningBuyer === true);
+    this.desk = new DealDesk({ seller: seller.language, buyer: buyer.language }, deps.interpreter, { ...(deps.floors ? { floors: deps.floors } : {}), ...deps.dealSetup });
   }
 
   person(leg: Leg): Person {

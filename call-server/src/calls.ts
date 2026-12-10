@@ -2,7 +2,10 @@
 // belongs to a deal (new, or continued); every record line is saved as it happens; the deal
 // takes the terms and, when both said yes, the status "agreed on call" (SPEC 14.2-14.3).
 
-import { Db, DEMO_SELLER_ID, floorsFrom, type CallRow, type DealRow } from "@/lib/finale/db";
+import { phoneRules } from "@/lib/deal/state";
+import { Db, DEMO_SELLER_ID, floorsFrom, gstRatesFrom, type CallRow, type DealRow } from "@/lib/finale/db";
+import { gstType, type GstType } from "@/lib/finale/gst";
+import type { DealSetup } from "./call/deal-desk.js";
 import { nextDealStatus } from "@/lib/finale/deal-status";
 import type { Floors } from "@/lib/deal/types";
 import type { Phase } from "./call/coordinator.js";
@@ -44,7 +47,24 @@ export function finalStatus(reason: string, consent: boolean | null): string {
   return consent ? "not_confirmed" : "ended";
 }
 
-export async function loadParties(db: Db, buyerId: string, sellerId = DEMO_SELLER_ID, options: { sellerPhoneOptional?: boolean } = {}): Promise<{ seller: Person; buyer: Person; floors: Floors; sellerId: string; buyerId: string }> {
+/** What the deal record keeps besides the engine's terms (SPEC 14.5). */
+export interface DealContext {
+  validityDays: number;
+  gstType: GstType | null;
+}
+
+export async function loadParties(db: Db, buyerId: string, sellerId = DEMO_SELLER_ID, options: { sellerPhoneOptional?: boolean } = {}): Promise<{
+  seller: Person;
+  buyer: Person;
+  floors: Floors;
+  sellerId: string;
+  buyerId: string;
+  /** Phone rules: freight from the seller's default, delivery place from the buyer's city; GST rates per product. */
+  setup: Omit<DealSetup, "floors">;
+  /** Language confirmed on an earlier call: shorter opening (SPEC 14.4). */
+  returningBuyer: boolean;
+  context: DealContext;
+}> {
   const [seller, buyer, products] = await Promise.all([db.seller(sellerId), db.buyer(buyerId).catch(() => null), db.products(sellerId)]);
   if (!buyer || buyer.seller_id !== sellerId) throw new StartError("BUYER_NOT_FOUND");
   // On an app call the seller talks in her browser, so her phone is only for the quotation.
@@ -55,6 +75,12 @@ export async function loadParties(db: Db, buyerId: string, sellerId = DEMO_SELLE
     floors: floorsFrom(products),
     sellerId,
     buyerId,
+    setup: {
+      rules: phoneRules({ freightPaidBy: seller.default_freight_payer ?? "buyer", ...(buyer.city?.trim() ? { deliveryPlace: buyer.city.trim() } : {}) }),
+      gstRates: gstRatesFrom(products, seller.default_gst_rate ?? 18),
+    },
+    returningBuyer: buyer.language_confirmed,
+    context: { validityDays: seller.default_validity_days ?? 7, gstType: gstType(seller.state, buyer.state) },
   };
 }
 
@@ -66,7 +92,7 @@ export class CallRecorder {
   private chain: Promise<unknown> = Promise.resolve();
   private status = "";
 
-  constructor(private readonly db: Db, readonly row: CallRow, readonly deal: DealRow, private readonly log: Log) {}
+  constructor(private readonly db: Db, readonly row: CallRow, readonly deal: DealRow, private readonly log: Log, private readonly context: DealContext = { validityDays: 7, gstType: null }) {}
 
   private queue(what: string, write: () => Promise<unknown>) {
     this.chain = this.chain.then(write).catch((error) => this.log.warn("save failed", { what, callId: this.row.id, error: String((error as Error).message ?? error) }));
@@ -111,7 +137,8 @@ export class CallRecorder {
         ended_at: new Date().toISOString(),
       }),
     );
-    const terms = summary.deal;
+    // The engine's terms, plus what the documents need: validity and IGST or CGST + SGST.
+    const terms = { ...summary.deal, validityDays: this.context.validityDays, gstType: this.context.gstType };
     const agreed = reason === "confirmed" ? nextDealStatus(this.deal.status, "agreed_on_call") : null;
     const title = titleFromTerms(terms);
     // A call where nothing was said leaves the deal as it was.
@@ -119,7 +146,8 @@ export class CallRecorder {
       void this.queue("deal", () =>
         this.db.updateDeal(this.deal.id, {
           terms,
-          credit_days: terms.terms.creditDays,
+          still_to_agree: terms.stillToAgree,
+          credit_days: terms.creditDays,
           ...(title ? { title } : {}),
           ...(agreed ? { status: agreed } : {}),
         }),
