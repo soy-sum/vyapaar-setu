@@ -12,7 +12,8 @@ import { isOpen, initialState, other, step, type Action, type CoordinatorEvent, 
 import { optionsText, PHRASES_FOR, phraseText, type PhraseKey } from "./phrases.js";
 import { rms } from "../audio.js";
 import type { Listener, Speech, Voice } from "./speech.js";
-import { DealDesk, type DealSetup, type Interpreter, type RecordEntry, type TurnResult } from "./deal-desk.js";
+import { DealDesk, forSpeech, type DealSetup, type EarlySpeech, type Interpreter, type RecordEntry, type TurnResult } from "./deal-desk.js";
+import { SentenceSplitter, safeToSpeakEarly, type FastInput } from "./fast-translate.js";
 import { cardEvents, type CardContext, type CardEvent, type LiveCard } from "@/lib/deal/card";
 import type { TermName } from "@/lib/deal/types";
 import { missingFields } from "@/lib/deal/state";
@@ -49,6 +50,13 @@ export interface SessionDeps {
   hooks?: SessionHooks;
   /** For the live card: GST type, validity, last rates to this buyer (seller only). */
   cardContext?: Omit<CardContext, "readBackNo">;
+  /**
+   * The fast path for turns without figures: a streamed, translation-only request. Without it,
+   * every turn waits for the full check (as before 12 Dec).
+   */
+  fastTranslate?: (input: FastInput, onText: (chunk: string) => void, signal: AbortSignal) => Promise<void>;
+  /** How long the full check waits for the fast path to finish speaking. Default 5 s. */
+  fastWaitMs?: number;
 }
 
 /** What the seller's app shows while the call runs (SPEC 14.6): the card and who is talking. */
@@ -392,8 +400,12 @@ export class CallSession {
     const budget = this.deps.interpretTimeoutMs ?? 6000;
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(new Error("TIMEOUT")), budget);
-    const reassure = digit ? null : setTimeout(() => this.dispatch({ type: "still_working", turnId }), this.deps.stillWorkingAfterMs ?? 2500);
+    // Fast path: a turn without figures is translated and spoken sentence by sentence while the
+    // full check runs; that check then does not repeat the translation.
+    const early = !digit && this.deps.fastTranslate && this.desk.canSpeakEarly(speaker, text) ? this.speakEarly(turnId, speaker, text, controller.signal) : undefined;
+    const reassure = digit ? null : setTimeout(() => !this.earlyStarted.has(turnId) && this.dispatch({ type: "still_working", turnId }), this.deps.stillWorkingAfterMs ?? 2500);
     const stop = () => {
+      this.earlyStarted.delete(turnId);
       clearTimeout(deadline);
       if (reassure) clearTimeout(reassure);
     };
@@ -402,9 +414,9 @@ export class CallSession {
     // One answer is waited for until the deadline. Only a real error (not slowness) is tried again.
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        const result = await Promise.race([this.desk.handle(speaker, text, digit, controller.signal), timedOut]);
+        const result = await Promise.race([this.desk.handle(speaker, text, digit, controller.signal, early), timedOut]);
         stop();
-        this.timer.mark("translation");
+        this.timer.mark("translation", { once: true });
         const answered = this.deps.interpreter.lastAnswer?.() ?? null;
         this.deps.log.info("turn result", {
           session: this.id,
@@ -426,6 +438,44 @@ export class CallSession {
     stop();
     this.timer.finish();
     this.dispatch({ type: "interpret_failed", turnId });
+  }
+
+  /** Turns whose fast-path speech has begun (no "still translating" for them). */
+  private readonly earlyStarted = new Set<number>();
+
+  /**
+   * Streams the translation and speaks each whole sentence that is safe before the check (no
+   * figure, right script). One unsafe sentence stops it: the full check then speaks the turn.
+   */
+  private async speakEarly(turnId: number, speaker: Leg, text: string, signal: AbortSignal): Promise<EarlySpeech> {
+    const listener = other(speaker);
+    const to = this.person(listener).language;
+    const spoken: string[] = [];
+    let stopped = false;
+    const splitter = new SentenceSplitter((sentence) => {
+      if (stopped || signal.aborted) return;
+      if (!safeToSpeakEarly(sentence, to)) {
+        stopped = true;
+        this.deps.log.info("fast path stopped", { session: this.id, turn: turnId, reason: "figure or script" });
+        return;
+      }
+      spoken.push(sentence);
+      this.earlyStarted.add(turnId);
+      if (spoken.length === 1) this.timer.mark("translation");
+      this.dispatch({ type: "early_speech", turnId, leg: listener, text: forSpeech(sentence) });
+    });
+    const stream = this.deps.fastTranslate!({ text, party: speaker, from: this.person(speaker).language, to }, (chunk) => splitter.push(chunk), signal)
+      .then(() => {
+        splitter.end();
+        return true;
+      })
+      .catch((error: unknown) => {
+        this.deps.log.warn("fast path failed", { session: this.id, turn: turnId, error: String((error as Error).message ?? error) });
+        return false;
+      });
+    const finished = await Promise.race([stream, new Promise<false>((resolve) => setTimeout(() => resolve(false), this.deps.fastWaitMs ?? 5000).unref())]);
+    if (!finished) stopped = true;
+    return { text: spoken.join(" "), complete: finished && !stopped && spoken.length > 0 };
   }
 
   private finishTiming(): void {

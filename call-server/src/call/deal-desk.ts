@@ -12,6 +12,7 @@ import { hasNumbers } from "@/lib/deal/offers";
 import { computeTotals } from "@/lib/deal/pricing";
 import { changedFigures, creditDaysOf, missingFields } from "@/lib/deal/state";
 import { buildCard, type CardContext, type LiveCard } from "@/lib/deal/card";
+import { hasFigures } from "@/lib/deal/figures";
 import type { Action as DealAction, DealRules, DealState, Extraction, Floors, GstRates, TermName, Turn as DealTurn } from "@/lib/deal/types";
 
 /** What a phone call's deal starts with. All optional: without rules, the browser demo's rules apply. */
@@ -134,6 +135,14 @@ export interface RecordEntry {
   at: string;
 }
 
+/** What was already said to the listener on the fast path (see fast-translate.ts). */
+export interface EarlySpeech {
+  /** The sentences spoken, joined. */
+  text: string;
+  /** Every sentence was spoken: the engine's own translation for this turn is then not repeated. */
+  complete: boolean;
+}
+
 export interface TurnResult {
   outputs: Output[];
   expect: Leg | null;
@@ -178,6 +187,24 @@ export class DealDesk {
     this.languages[leg] = language;
   }
 
+  /**
+   * May this turn's translation be spoken before the engine's check (the fast path)? Only while
+   * negotiating, when nothing is held or being asked, and when the transcript has no figures.
+   */
+  canSpeakEarly(speaker: Leg, text: string): boolean {
+    const deal = this.deal;
+    return (
+      deal.phase === "negotiating" &&
+      this.check === null &&
+      this.lastQuestion[speaker] === null &&
+      deal.asked === null &&
+      deal.pending.length === 0 &&
+      deal.held.seller === null &&
+      deal.held.buyer === null &&
+      !hasFigures(text)
+    );
+  }
+
   /** Whether this side was just asked a yes/no question (figure check or read-back). */
   private yesNoPending(leg: Leg): boolean {
     return this.check?.party === leg || this.deal.phase === "awaiting_confirmation";
@@ -198,7 +225,7 @@ export class DealDesk {
   }
 
   /** Handles one turn. Throws if the interpreter fails, so the caller can retry or ask again. */
-  async handle(speaker: Leg, text: string, digit?: string, signal?: AbortSignal): Promise<TurnResult> {
+  async handle(speaker: Leg, text: string, digit?: string, signal?: AbortSignal, early?: Promise<EarlySpeech>): Promise<TurnResult> {
     const listener = other(speaker);
     const answer = digitAnswer(digit) ?? (text ? yesNo(text) : null);
 
@@ -230,15 +257,17 @@ export class DealDesk {
       context: dealContext(this.deal, speaker, this.lastQuestion[speaker]),
     });
     signal?.throwIfAborted();
+    // The fast path's speech must be finished (or abandoned) before the engine's outputs are known.
+    const spoken = early ? await early : null;
     if (needsNumberCheck(extraction)) {
       this.check = { party: speaker, extraction };
       this.note(speaker, text, null, null);
       return { outputs: [{ leg: speaker, text: numberCheckText(extraction, this.languages[speaker]) }], expect: speaker, finish: false };
     }
-    return this.apply(speaker, extraction);
+    return this.apply(speaker, extraction, spoken);
   }
 
-  private apply(speaker: Leg, extraction: Extraction): TurnResult {
+  private apply(speaker: Leg, extraction: Extraction, early: EarlySpeech | null = null): TurnResult {
     const turn: DealTurn = { id: `t${++this.turnNo}`, party: speaker, at: Date.now(), extraction };
     const wasReadingBack = this.deal.phase === "awaiting_confirmation";
     let { state, actions } = processTurn(this.deal, turn);
@@ -251,14 +280,21 @@ export class DealDesk {
       actions = [...actions, ...closing.actions];
     }
     this.deal = state;
-    const outputs = outputsFor(state, actions, this.languages);
+    // Already heard in full on the fast path: the plain translation is not said twice. Anything
+    // else the engine says (a question, a private note, the read-back) still follows.
+    const listener = other(speaker);
+    const said = early?.complete ? actions.filter((a) => !(a.type === "deliver" && a.to === listener)) : actions;
+    const outputs = outputsFor(state, said, this.languages);
     for (const leg of ["seller", "buyer"] as Leg[]) {
       const question = actions.filter((a) => a.to === leg && (a.type.startsWith("ask_") || a.type === "read_back")).at(-1);
       if (question) this.lastQuestion[leg] = question;
       else if (leg === speaker) this.lastQuestion[leg] = null;
     }
 
-    const heard = outputs.filter((o) => o.leg === other(speaker) && "text" in o && !o.private).map((o) => ("text" in o ? o.text : ""));
+    const heard = [
+      ...(early?.text ? [early.text] : []),
+      ...outputs.filter((o) => o.leg === other(speaker) && "text" in o && !o.private).map((o) => ("text" in o ? o.text : "")),
+    ];
     this.note(speaker, extraction.transcript_clean || "", heard.length ? heard.join(" ") : null, heard.length ? this.languages[other(speaker)] : null);
     for (const o of outputs) if (o.private && "text" in o) this.noteSeller(o.text);
 

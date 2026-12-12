@@ -551,3 +551,98 @@ describe("the seller's card on a call (M6.3)", () => {
     expect(env.speech.heard.buyer.slice(before).join(" ")).toMatch(/পেমেন্ট অ্যাডভান্স/);
   });
 });
+
+describe("fast path for turns without figures (12 Dec)", () => {
+  /** An interpreter that answers after `ms`. */
+  class SlowInterpreter extends ScriptedInterpreter {
+    constructor(script: Record<string, Partial<Extraction>>, private readonly ms: number) { super(script); }
+    async extract(input: ExtractInput) {
+      await tick(this.ms);
+      return super.extract(input);
+    }
+  }
+
+  function fastSetup(fast: (text: string) => string[], script: Record<string, Partial<Extraction>>, ms = 40) {
+    const calls: string[] = [];
+    const phone = new FakePhone();
+    const speech = new FakeSpeech();
+    const session = new CallSession("s1", SELLER, BUYER, {
+      phone, speech, interpreter: new SlowInterpreter(script, ms), log: silentLog, interpretTimeoutMs: 400, markGraceMs: 30, stillWorkingAfterMs: 20,
+      fastTranslate: async (input, onText) => {
+        calls.push(input.text);
+        for (const chunk of fast(input.text)) {
+          await tick(1);
+          onText(chunk);
+        }
+      },
+    });
+    phone.session = session;
+    return { env: { phone, speech, session }, calls };
+  }
+
+  const GREETING = "नमस्ते, कैसे हैं आप? अब माल की बात करते हैं।";
+  const GREETING_BN = ["নমস্কার, কেমন আছেন? ", "এবার মালের ", "কথা বলি।"];
+
+  it("speaks the streamed translation sentence by sentence, before the full check, and does not repeat it", async () => {
+    const { env, calls } = fastSetup(() => GREETING_BN, { "नमस्ते, कैसे हैं आप?": { intent: "greeting" } });
+    await connect(env);
+    env.speech.listeners[SELLER.language].onFinal("नमस्ते, कैसे हैं आप?");
+    await tick(20);
+    // The full check (40 ms) has not answered yet, but the buyer already hears the first sentence.
+    expect(env.speech.heard.buyer[0]).toBe("নমস্কার, কেমন আছেন?");
+    await tick(80);
+    expect(calls).toEqual(["नमस्ते, कैसे हैं आप?"]);
+    expect(env.speech.heard.buyer).toEqual(["নমস্কার, কেমন আছেন?", "এবার মালের কথা বলি।"]);
+    // No "still translating" for the seller: the buyer was already hearing it.
+    expect(env.speech.heard.seller.join(" ")).not.toMatch(/अभी|अनुवाद/);
+    expect(env.session.state.phase).toBe("listening");
+    expect(env.session.desk.record.at(-1)).toMatchObject({ speaker: "seller", translated: "নমস্কার, কেমন আছেন? এবার মালের কথা বলি।" });
+  });
+
+  it("a turn with figures never takes the fast path: nothing is heard before the check", async () => {
+    const { env, calls } = fastSetup(() => ["should not be used"], DEAL);
+    await connect(env);
+    await say(env, "buyer", "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    await tick(60);
+    expect(calls).toEqual([]);
+    expect(env.speech.heard.seller.at(-1)).toBe("[hi-IN] ৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+  });
+
+  it("a streamed sentence with a figure stops the fast path; the full check then speaks the turn", async () => {
+    const { env } = fastSetup(() => ["নমস্কার। ", "দাম 1500 টাকা।"], { [GREETING]: { intent: "greeting" } });
+    await connect(env);
+    env.speech.listeners[SELLER.language].onFinal(GREETING);
+    await tick(150);
+    expect(env.speech.heard.buyer).toEqual(["নমস্কার।", `[bn-IN] ${GREETING}`]);
+    expect(env.speech.heard.buyer.join(" ")).not.toMatch(/1500/);
+  });
+
+  it("no fast path while Setu waits for an answer (here: per box or per kg?)", async () => {
+    const { env, calls } = fastSetup(() => ["x।"], { ...DEAL, "मुझे सोचने दीजिए।": { intent: "smalltalk" } });
+    await connect(env);
+    await say(env, "buyer", "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    await tick(60);
+    await say(env, "seller", "रेट चौदह सौ अस्सी।");
+    await tick(60);
+    expect(env.speech.heard.seller.at(-1)).toMatch(/प्रति बॉक्स या प्रति किलो/);
+    await say(env, "seller", "मुझे सोचने दीजिए।");
+    await tick(60);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("sentence splitting and early safety", () => {
+  it("splits on sentence ends only, not inside 2.5", async () => {
+    const { SentenceSplitter, safeToSpeakEarly } = await import("./fast-translate.js");
+    const out: string[] = [];
+    const s = new SentenceSplitter((x) => out.push(x));
+    for (const chunk of ["आज 2.5 mm की ", "बात। फिर ", "मिलते हैं!", " धन्य", "वाद"]) s.push(chunk);
+    s.end();
+    expect(out).toEqual(["आज 2.5 mm की बात।", "फिर मिलते हैं!", "धन्यवाद"]);
+    expect(safeToSpeakEarly("এবার মালের কথা বলি।", "bn-IN")).toBe(true);
+    // "Today" is a date: not before the check.
+    expect(safeToSpeakEarly("আজ মালের কথা বলি।", "bn-IN")).toBe(false);
+    expect(safeToSpeakEarly("দাম পনেরোশো টাকা।", "bn-IN")).toBe(false);
+    expect(safeToSpeakEarly("दाम ज़्यादा है।", "bn-IN")).toBe(false);
+  });
+});

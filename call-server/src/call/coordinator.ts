@@ -90,7 +90,9 @@ export type CoordinatorEvent =
    * The seller acted on her card (tap Confirm, Skip a term). Taken like a turn of hers, only when
    * nobody is speaking or being translated; the session holds it until then.
    */
-  | { type: "app_turn"; leg: Leg; key: string };
+  | { type: "app_turn"; leg: Leg; key: string }
+  /** A sentence of the fast-path translation (no figures), played while the turn is still being checked. */
+  | { type: "early_speech"; turnId: number; leg: Leg; text: string };
 
 export type Action =
   | { type: "dial"; leg: Leg }
@@ -289,6 +291,12 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
         else actions.push({ type: "speak", leg: output.leg, text: output.text, mark: mark(output.leg, "turn"), turnId, private: output.private === true });
       }
       if (s.playing.length === 0) return step(s, { type: "played", leg: "seller", mark: "" });
+      break;
+    }
+
+    case "early_speech": {
+      if (s.phase !== "interpreting" || s.turn?.id !== event.turnId) break;
+      actions.push({ type: "speak", leg: event.leg, text: event.text, mark: mark(event.leg, "early"), turnId: event.turnId, private: false });
       break;
     }
 

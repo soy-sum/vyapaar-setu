@@ -33,7 +33,8 @@ import type { DealSetup } from "./call/deal-desk.js";
 import { ALL_TERM_NAMES, phoneRules } from "@/lib/deal/state";
 import { BrowserLegs, TelephonyRouter } from "./browser/legs.js";
 import { isOpen } from "./call/coordinator.js";
-import type { SessionHooks } from "./call/session.js";
+import type { SessionDeps, SessionHooks } from "./call/session.js";
+import { streamTranslation } from "./call/fast-translate.js";
 import { Db, dbConfig, DbError, DEMO_SELLER_ID } from "@/lib/finale/db";
 import type { Floors, TermName } from "@/lib/deal/types";
 import { deliverQuotation } from "./quotation/send.js";
@@ -128,6 +129,8 @@ export interface ServerOptions {
   /** null = no database even if configured (tests). */
   db?: Db | null;
   whatsapp?: Messenger | null;
+  /** Stand-in for the fast path's streamed translation (tests). */
+  fastTranslate?: SessionDeps["fastTranslate"];
   /** How long an app call waits for the seller's browser to join (tests shorten it). */
   joinTimeoutMs?: number;
 }
@@ -320,8 +323,11 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         speech ??= new SarvamSpeech(keys.SARVAM_API_KEY, log);
         // The prototype's interpreter (translation plus deal terms, checked against the transcript),
         // as a race: the default model, then the backup if the default is slow or fails.
+        // The fast path for turns without figures uses the default model, streamed (FAST_PATH=off disables it).
+        let fastTranslate: SessionDeps["fastTranslate"] = options.fastTranslate;
         const interpreter = options.interpreter ?? (() => {
           const { primary, backup } = modelsFromEnv(env);
+          if (setting("FAST_PATH", env) !== "off") fastTranslate = (input, onText, signal) => streamTranslation(primary, input, onText, signal);
           // The secure connection is set up while the phones ring, not on the first turn.
           warmUp([primary, ...(backup ? [backup] : [])], log);
           return new RacingInterpreter(
@@ -356,7 +362,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
             if (app && current) browser.notify(id, { type: "phase", phase, open: isOpen(current.state, "seller") });
           },
         };
-        const session = new CallSession(id, seller, buyer, { phone: telephony, speech, interpreter, log, floors, dealSetup, returningBuyer, hooks, cardContext: dealContext });
+        const session = new CallSession(id, seller, buyer, { phone: telephony, speech, interpreter, log, floors, dealSetup, returningBuyer, hooks, cardContext: dealContext, fastTranslate });
         sessions.set(id, session);
         session.whenEnded((reason) => {
           if (app) browser.notify(id, { type: "ended", reason });

@@ -1,0 +1,298 @@
+{
+ "sttMs": 950,
+ "ttsFirstMs": 205,
+ "summary": {
+  "turns": 40,
+  "withoutFigures": 16,
+  "fastPathUsed": 16,
+  "failed": 1,
+  "interpreter_p50": 999,
+  "interpreter_p90": 1746,
+  "turn_p50": 2154,
+  "turn_p90": 2901,
+  "fast_turn_p50": 1958,
+  "figure_turn_p90": 3237
+ },
+ "rows": [
+  {
+   "id": "sample-1",
+   "figures": true,
+   "path": "full",
+   "ms": 1746,
+   "turn": 2901
+  },
+  {
+   "id": "sample-2",
+   "figures": true,
+   "path": "full",
+   "ms": 1429,
+   "turn": 2584
+  },
+  {
+   "id": "sample-3",
+   "figures": true,
+   "path": "full",
+   "ms": 1012,
+   "turn": 2167
+  },
+  {
+   "id": "sample-4",
+   "figures": true,
+   "path": "full",
+   "ms": 2021,
+   "turn": 3176
+  },
+  {
+   "id": "sample-5",
+   "figures": true,
+   "path": "full",
+   "ms": 1227,
+   "turn": 2382
+  },
+  {
+   "id": "sample-7",
+   "figures": true,
+   "path": "full",
+   "ms": 752,
+   "turn": 1907
+  },
+  {
+   "id": "sample-8",
+   "figures": true,
+   "path": "full",
+   "ms": 1068,
+   "turn": 2223
+  },
+  {
+   "id": "sample-9-seller",
+   "figures": false,
+   "path": "fast",
+   "ms": 1681,
+   "turn": 2836
+  },
+  {
+   "id": "sample-9-buyer",
+   "figures": false,
+   "path": "fast",
+   "ms": 621,
+   "turn": 1776
+  },
+  {
+   "id": "demo-1",
+   "figures": true,
+   "path": "full",
+   "ms": 1306,
+   "turn": 2461
+  },
+  {
+   "id": "demo-2",
+   "figures": true,
+   "path": "full",
+   "ms": 2082,
+   "turn": 3237
+  },
+  {
+   "id": "demo-3",
+   "figures": true,
+   "path": "full",
+   "ms": 924,
+   "turn": 2079
+  },
+  {
+   "id": "demo-4",
+   "figures": true,
+   "path": "full",
+   "ms": 1274,
+   "turn": 2429
+  },
+  {
+   "id": "demo-5",
+   "figures": true,
+   "path": "full",
+   "ms": 881,
+   "turn": 2036
+  },
+  {
+   "id": "demo-6",
+   "figures": false,
+   "path": "fast",
+   "ms": 735,
+   "turn": 1890
+  },
+  {
+   "id": "real-1",
+   "figures": false,
+   "path": "fast",
+   "ms": 1029,
+   "turn": 2184
+  },
+  {
+   "id": "real-2",
+   "figures": false,
+   "path": "fast",
+   "ms": 837,
+   "turn": 1992
+  },
+  {
+   "id": "real-3",
+   "figures": false,
+   "path": "fast",
+   "ms": 803,
+   "turn": 1958
+  },
+  {
+   "id": "real-4",
+   "figures": false,
+   "path": "fast",
+   "ms": 512,
+   "turn": 1667
+  },
+  {
+   "id": "real-5",
+   "figures": false,
+   "path": "fast",
+   "ms": 528,
+   "turn": 1683
+  },
+  {
+   "id": "sample-1",
+   "figures": true,
+   "path": "full",
+   "ms": 1432,
+   "turn": 2587
+  },
+  {
+   "id": "sample-2",
+   "figures": true,
+   "path": "full",
+   "ms": 1241,
+   "turn": 2396
+  },
+  {
+   "id": "sample-3",
+   "figures": true,
+   "path": "full",
+   "ms": 1186,
+   "turn": 2341
+  },
+  {
+   "id": "sample-4",
+   "figures": true,
+   "path": "failed",
+   "ms": 6000,
+   "turn": 7155
+  },
+  {
+   "id": "sample-5",
+   "figures": true,
+   "path": "full",
+   "ms": 1725,
+   "turn": 2880
+  },
+  {
+   "id": "sample-7",
+   "figures": true,
+   "path": "full",
+   "ms": 999,
+   "turn": 2154
+  },
+  {
+   "id": "sample-8",
+   "figures": true,
+   "path": "full",
+   "ms": 754,
+   "turn": 1909
+  },
+  {
+   "id": "sample-9-seller",
+   "figures": false,
+   "path": "fast",
+   "ms": 831,
+   "turn": 1986
+  },
+  {
+   "id": "sample-9-buyer",
+   "figures": false,
+   "path": "fast",
+   "ms": 1011,
+   "turn": 2166
+  },
+  {
+   "id": "demo-1",
+   "figures": true,
+   "path": "full",
+   "ms": 1334,
+   "turn": 2489
+  },
+  {
+   "id": "demo-2",
+   "figures": true,
+   "path": "full",
+   "ms": 2253,
+   "turn": 3408
+  },
+  {
+   "id": "demo-3",
+   "figures": true,
+   "path": "full",
+   "ms": 828,
+   "turn": 1983
+  },
+  {
+   "id": "demo-4",
+   "figures": true,
+   "path": "full",
+   "ms": 818,
+   "turn": 1973
+  },
+  {
+   "id": "demo-5",
+   "figures": true,
+   "path": "full",
+   "ms": 930,
+   "turn": 2085
+  },
+  {
+   "id": "demo-6",
+   "figures": false,
+   "path": "fast",
+   "ms": 823,
+   "turn": 1978
+  },
+  {
+   "id": "real-1",
+   "figures": false,
+   "path": "fast",
+   "ms": 634,
+   "turn": 1789
+  },
+  {
+   "id": "real-2",
+   "figures": false,
+   "path": "fast",
+   "ms": 621,
+   "turn": 1776
+  },
+  {
+   "id": "real-3",
+   "figures": false,
+   "path": "fast",
+   "ms": 645,
+   "turn": 1800
+  },
+  {
+   "id": "real-4",
+   "figures": false,
+   "path": "fast",
+   "ms": 1354,
+   "turn": 2509
+  },
+  {
+   "id": "real-5",
+   "figures": false,
+   "path": "fast",
+   "ms": 909,
+   "turn": 2064
+  }
+ ]
+}

@@ -12,7 +12,8 @@
     "deal": "tsx scripts/deal.ts",
     "deal:check": "tsx scripts/deal-check.ts",
     "quotation:check": "tsx scripts/quotation-check.ts",
-    "llm:bench": "tsx scripts/llm-bench.ts"
+    "llm:bench": "tsx scripts/llm-bench.ts",
+    "turn:bench": "tsx scripts/turn-bench.ts"
   },
   "type": "module",
   "dependencies": {
