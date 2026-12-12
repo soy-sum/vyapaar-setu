@@ -214,6 +214,24 @@ Benchmark: `npm run llm:bench -- [rounds] [models…]` runs 20 saved turns (`ben
 deal with known answers, plus real phone transcripts) through each model with the real prompt and
 deal context, and times Bulbul's first audio. Results go to `bench/results/`.
 
+## WhatsApp on Twilio's sandbox (finale, 12 Dec)
+
+Meta's WhatsApp needs a registered business, so the finale uses Twilio's WhatsApp sandbox
+(`WHATSAPP_PROVIDER=twilio`; the Meta code below stays for later). The summary is plain text
+ending "Reply 1 to confirm the order, 2 to change something" in the buyer's language; he replies
+1 / haan / হ্যাঁ / yes / confirm, or 2 / na / না / change. Only his own number counts. PDFs go as
+24-hour Supabase links (Twilio fetches them).
+
+Setup:
+
+1. `call-server/.env`: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM` (the sandbox
+   number, usually +14155238886). Restart the call server.
+2. Twilio Console > Messaging > Try it out > Send a WhatsApp message > Sandbox settings:
+   **When a message comes in** = `https://<PUBLIC_HOST>/whatsapp/twilio`, method POST. Save.
+   The signature covers this exact URL, so it must match `PUBLIC_HOST` (update both when the tunnel changes).
+3. Each phone (seller and buyer) sends the sandbox's "join <code>" message to the sandbox number
+   once. Sandbox sessions last 72 hours; send it again after that.
+
 ## WhatsApp: summary, buyer's taps, bill (M6.4)
 
 When a call ends with terms to state, Setu sends the buyer a WhatsApp deal summary in his language

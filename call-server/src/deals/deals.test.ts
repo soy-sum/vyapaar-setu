@@ -8,7 +8,7 @@ import { createCallServer } from "../server.js";
 import type { SendResult, WhatsApp } from "../quotation/whatsapp.js";
 import { billPdf } from "../quotation/pdf.js";
 import { draftBill, DealActionError, remind, sendBill } from "./bill.js";
-import { buttonReplies, handleReply, validSignature } from "./replies.js";
+import { buttonReplies, handleReply, handleTextReply, validSignature } from "./replies.js";
 import { replyId, sendSummary } from "./summary.js";
 
 const SELLER = { id: "s1", name: "Soumya", phone: "+919800000001", language: "hi-IN", business_name: "Rathore Electrodes", city: "Ludhiana", state: "Punjab", gstin: "03ABCDE1234F1Z5", bill_type: "tax_invoice", default_gst_rate: 18, default_validity_days: 7 } as Seller;
@@ -22,16 +22,18 @@ const TERMS = {
 };
 
 class MemDb {
-  deals = new Map<string, DealRow>();
+  rows = new Map<string, DealRow>();
   docs: DocumentRow[] = [];
   uploads: string[] = [];
   constructor(status: DealRow["status"] = "agreed_on_call") {
-    this.deals.set("d1", { id: "d1", seller_id: "s1", buyer_id: "b1", title: "E6013", status, terms: TERMS, still_to_agree: [], credit_days: 30, bill_date: null, due_date: null, paid_at: null, created_at: "", updated_at: "" });
+    this.rows.set("d1", { id: "d1", seller_id: "s1", buyer_id: "b1", title: "E6013", status, terms: TERMS, still_to_agree: [], credit_days: 30, bill_date: null, due_date: null, paid_at: null, created_at: "", updated_at: "" });
   }
-  async deal(id: string) { const d = this.deals.get(id); if (!d) throw new Error("NOT_FOUND"); return d; }
-  async updateDeal(id: string, patch: Partial<DealRow>) { const d = { ...(await this.deal(id)), ...patch }; this.deals.set(id, d); return d; }
+  async deal(id: string) { const d = this.rows.get(id); if (!d) throw new Error("NOT_FOUND"); return d; }
+  async updateDeal(id: string, patch: Partial<DealRow>) { const d = { ...(await this.deal(id)), ...patch }; this.rows.set(id, d); return d; }
   async seller() { return SELLER; }
   async buyer() { return BUYER; }
+  async buyers() { return [BUYER]; }
+  async deals() { return [...this.rows.values()]; }
   async products() { return PRODUCTS; }
   async documents() { return this.docs; }
   async document(id: string) { const d = this.docs.find((x) => x.id === id); if (!d) throw new Error("NOT_FOUND"); return d; }
@@ -44,7 +46,8 @@ class FakeWhatsApp {
   sent: { to: string; kind: string; text: string; buttons?: { id: string; title: string }[] }[] = [];
   ok = (): SendResult => ({ ok: true, messageId: `wamid.${this.sent.length}` });
   async sendText(to: string, text: string) { this.sent.push({ to, kind: "text", text }); return this.ok(); }
-  async sendButtons(to: string, text: string, buttons: { id: string; title: string }[]) { this.sent.push({ to, kind: "buttons", text, buttons }); return this.ok(); }
+  readonly provider = "meta" as const;
+  async sendChoice(to: string, text: string, buttons: { id: string; title: string }[]) { this.sent.push({ to, kind: "buttons", text, buttons }); return this.ok(); }
   async sendPdf(to: string, _pdf: Buffer, filename: string, caption: string) { this.sent.push({ to, kind: "pdf", text: `${filename} ${caption}` }); return this.ok(); }
 }
 
@@ -71,7 +74,7 @@ describe("summary after the call", () => {
     expect(outcome?.status).toBe("summary_sent");
     const [toBuyer, toSeller] = wa.sent;
     expect(toBuyer).toMatchObject({ to: BUYER.phone, kind: "buttons" });
-    expect(toBuyer.text).toMatch(/ডিলের সারাংশ[\s\S]*₹87,320/);
+    expect(toBuyer.text).toMatch(/ডিলের সারাংশ[\s\S]*₹87,320[\s\S]*অর্ডার পাকা করতে 1, কিছু বদলাতে 2 লিখে পাঠান।$/);
     expect(toBuyer.buttons).toEqual([{ id: replyId("confirm", "doc-00001"), title: "অর্ডার পাকা করুন" }, { id: replyId("change", "doc-00001"), title: "কিছু বদলান" }]);
     expect(toSeller).toMatchObject({ to: SELLER.phone, kind: "text" });
     expect(toSeller.text).toMatch(/Abhinav को सेतु ने यह भेजा/);
@@ -187,5 +190,34 @@ describe("webhook route", () => {
     expect((await fetch(url, { method: "POST", body })).status).toBe(401);
     const signature = `sha256=${createHmac("sha256", "app-secret").update(body).digest("hex")}`;
     expect((await fetch(url, { method: "POST", body, headers: { "x-hub-signature-256": signature } })).status).toBe(200);
+  });
+});
+
+describe("the buyer's text reply (Twilio)", () => {
+  async function waitingDeal() {
+    const db = new MemDb("summary_sent");
+    await db.addDocument({ deal_id: "d1", kind: "summary", version: 1, recipient: "buyer", lang: "bn-IN", text: "s", pdf_path: null, sent_at: "x", wa_message_id: "w" });
+    return db;
+  }
+
+  it("'হ্যাঁ' from the buyer's own number confirms his waiting summary; the seller hears about it", async () => {
+    const db = await waitingDeal();
+    const wa = new FakeWhatsApp();
+    expect(await handleTextReply({ db: db as unknown as Db, whatsapp: wa as unknown as WhatsApp, from: "whatsapp:+919800000002", text: "হ্যাঁ", log: silentLog })).toBe("confirmed");
+    expect((await db.deal("d1")).status).toBe("order_confirmed");
+    expect(wa.sent.map((s) => s.to)).toEqual([SELLER.phone, BUYER.phone]);
+  });
+
+  it("2 asks for a change; another number, or nothing waiting, is ignored; unclear text gets a reminder", async () => {
+    const db = await waitingDeal();
+    const wa = new FakeWhatsApp();
+    const reply = (from: string, text: string) => handleTextReply({ db: db as unknown as Db, whatsapp: wa as unknown as WhatsApp, from, text, log: silentLog });
+    expect(await reply("whatsapp:+919999999999", "1")).toBe("ignored");
+    expect(await reply("whatsapp:+919800000002", "kitna hua?")).toBe("ignored");
+    expect(wa.sent.at(-1)).toMatchObject({ to: BUYER.phone, text: "অর্ডার পাকা করতে 1, কিছু বদলাতে 2 লিখে পাঠান।" });
+    expect(await reply("whatsapp:+919800000002", "2")).toBe("change_asked");
+    // Answered already (changes asked) — a second 2 changes nothing.
+    expect(await reply("whatsapp:+919800000002", "2")).toBe("ignored");
+    expect((await db.deal("d1")).status).toBe("changes_asked");
   });
 });

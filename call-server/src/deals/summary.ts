@@ -9,7 +9,7 @@ import type { DealState } from "@/lib/deal/types";
 import { MESSAGES } from "@/lib/i18n/messages";
 import type { Person } from "../call/session.js";
 import type { Log } from "../log.js";
-import type { SendResult, WhatsApp } from "../quotation/whatsapp.js";
+import type { Messenger, SendResult } from "../messaging/messenger.js";
 
 export const replyId = (kind: "confirm" | "change", documentId: string) => `${kind}:${documentId}`;
 
@@ -28,7 +28,7 @@ export async function sendSummary(input: {
   state: DealState;
   people: { seller: Person; buyer: Person };
   agreed: boolean;
-  whatsapp: WhatsApp | null;
+  whatsapp: Messenger | null;
   log: Log;
 }): Promise<SummaryOutcome | null> {
   const { db, deal, state, people, agreed, whatsapp, log } = input;
@@ -43,7 +43,7 @@ export async function sendSummary(input: {
   if (whatsapp) {
     const m = MESSAGES[people.buyer.language];
     sent.buyer = people.buyer.phone
-      ? await whatsapp.sendButtons(people.buyer.phone, buyerText, [{ id: replyId("confirm", buyerDoc.id), title: m.confirmButton }, { id: replyId("change", buyerDoc.id), title: m.changeButton }])
+      ? await whatsapp.sendChoice(people.buyer.phone, buyerText, [{ id: replyId("confirm", buyerDoc.id), title: m.confirmButton }, { id: replyId("change", buyerDoc.id), title: m.changeButton }])
       : { ok: false, error: "NO_PHONE" };
     if (sent.buyer.ok) await db.updateDocument(buyerDoc.id, { sent_at: new Date().toISOString(), wa_message_id: sent.buyer.messageId });
   }

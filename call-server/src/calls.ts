@@ -15,7 +15,7 @@ import type { CallSession, LiveView, Person, SessionHooks } from "./call/session
 import type { CardEvent } from "@/lib/deal/card";
 import type { Log } from "./log.js";
 import { sendSummary } from "./deals/summary.js";
-import type { WhatsApp } from "./quotation/whatsapp.js";
+import type { Messenger } from "./messaging/messenger.js";
 
 export class StartError extends Error {
   constructor(readonly code: "SELLER_PHONE_NOT_SET" | "BUYER_NOT_FOUND" | "DEAL_NOT_FOUND" | "DEAL_CLOSED") {
@@ -162,7 +162,7 @@ export class CallRecorder {
    * At the end: the call's status and reason; the deal's terms, credit days, title and status
    * (agreed on call only through nextDealStatus); the buyer's confirmed language; the summary.
    */
-  finish(session: CallSession, reason: string, whatsapp: WhatsApp | null, buyerId: string): Promise<unknown> {
+  finish(session: CallSession, reason: string, whatsapp: Messenger | null, buyerId: string): Promise<unknown> {
     const summary = session.summary();
     void this.queue("end", () =>
       this.db.updateCall(this.row.id, {

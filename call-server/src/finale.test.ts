@@ -292,7 +292,7 @@ describe("deals (M6.1)", () => {
     expect(db.dealUpdates[0]).toMatchObject({ status: "agreed_on_call" });
     // M6.4: a WhatsApp summary for each side (no PDF until the bill).
     expect(db.docs.map((d) => [d.kind, d.recipient, d.lang])).toEqual([["summary", "buyer", "bn-IN"], ["summary", "seller", "hi-IN"]]);
-    expect(db.docs[0].text).toMatch(/অর্ডার পাকা করুন/);
+    expect(db.docs[0].text).toMatch(/অর্ডার পাকা করতে 1, কিছু বদলাতে 2/);
     // A deal already past drafting is not moved back by another yes.
     const later = new FakeDb();
     later.upload = async () => {};

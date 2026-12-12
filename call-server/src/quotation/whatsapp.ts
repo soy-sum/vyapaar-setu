@@ -8,6 +8,7 @@
 
 import { maskPhone, setting } from "../config.js";
 import type { Log } from "../log.js";
+import type { Messenger } from "../messaging/messenger.js";
 
 export interface WhatsAppConfig {
   token: string;
@@ -37,7 +38,9 @@ export function waNumber(phone: string): string {
   return digits.length === 10 ? `91${digits}` : digits;
 }
 
-export class WhatsApp {
+/** Meta's WhatsApp Cloud API (needs a registered business; kept for later, see messaging/). */
+export class WhatsApp implements Messenger {
+  readonly provider = "meta" as const;
   constructor(private readonly config: WhatsAppConfig, private readonly log: Log, private readonly fetchImpl: typeof fetch = fetch) {}
 
   private url(path: string) {
@@ -87,6 +90,10 @@ export class WhatsApp {
    * Text with up to three reply buttons (SPEC 14.7: Confirm order / Change something). Each button
    * id comes back in the webhook when tapped. Titles are cut to WhatsApp's 20 characters.
    */
+  sendChoice(to: string, text: string, choices: { id: string; title: string }[]): Promise<SendResult> {
+    return this.sendButtons(to, text, choices);
+  }
+
   sendButtons(to: string, text: string, buttons: { id: string; title: string }[]): Promise<SendResult> {
     return this.post(to, {
       messaging_product: "whatsapp",

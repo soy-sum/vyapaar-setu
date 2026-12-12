@@ -12,7 +12,7 @@ import { fill } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
 import type { Log } from "../log.js";
 import { billPdf } from "../quotation/pdf.js";
-import type { SendResult, WhatsApp } from "../quotation/whatsapp.js";
+import type { Messenger, SendResult } from "../messaging/messenger.js";
 
 export class DealActionError extends Error {
   constructor(readonly code: "NOT_CONFIRMED" | "NOT_BILLED" | "NO_TERMS" | "LINE_INCOMPLETE" | "BAD_DATE") {
@@ -43,7 +43,7 @@ export async function draftBill(db: Db, dealId: string, options: BillOptions = {
   }
 }
 
-export async function sendBill(input: { db: Db; whatsapp: WhatsApp | null; dealId: string; options?: BillOptions; log: Log }) {
+export async function sendBill(input: { db: Db; whatsapp: Messenger | null; dealId: string; options?: BillOptions; log: Log }) {
   const { db, whatsapp, dealId, log } = input;
   const { bill, deal, languages, phones } = await draftBill(db, dealId, input.options);
   const next = nextDealStatus(deal.status, "bill_sent");
@@ -62,8 +62,11 @@ export async function sendBill(input: { db: Db; whatsapp: WhatsApp | null; dealI
     }
     const m = MESSAGES[language];
     if (whatsapp) {
+      // Twilio fetches the PDF from a link: a Supabase link that works for 24 hours.
+      const path = files[leg];
+      const mediaUrl = path ? await Promise.resolve().then(() => db.signedUrl(path, 86_400)).catch(() => undefined) : undefined;
       sent[leg] = phones[leg]
-        ? await whatsapp.sendPdf(phones[leg]!, pdf, `${bill.number}.pdf`, fill(m.billCaption, { kind: bill.kind === "proforma" ? m.bill.proforma : m.bill.estimate, number: bill.number, seller: bill.seller.business ?? bill.seller.name }))
+        ? await whatsapp.sendPdf(phones[leg]!, pdf, `${bill.number}.pdf`, fill(m.billCaption, { kind: bill.kind === "proforma" ? m.bill.proforma : m.bill.estimate, number: bill.number, seller: bill.seller.business ?? bill.seller.name }), mediaUrl)
         : { ok: false, error: "NO_PHONE" };
     }
     const result = sent[leg];
@@ -81,7 +84,7 @@ export async function sendBill(input: { db: Db; whatsapp: WhatsApp | null; dealI
 }
 
 /** A polite payment reminder to the buyer in his language (SPEC 14.8). */
-export async function remind(input: { db: Db; whatsapp: WhatsApp | null; dealId: string; log: Log }) {
+export async function remind(input: { db: Db; whatsapp: Messenger | null; dealId: string; log: Log }) {
   const { db, whatsapp, dealId, log } = input;
   const deal = await db.deal(dealId);
   if (deal.status !== "bill_sent" || !deal.due_date) throw new DealActionError("NOT_BILLED");

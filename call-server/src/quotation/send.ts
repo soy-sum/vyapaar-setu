@@ -9,7 +9,7 @@ import type { Leg } from "../telephony.js";
 import type { Log } from "../log.js";
 import type { Person } from "../call/session.js";
 import { quotationPdf } from "./pdf.js";
-import type { SendResult, WhatsApp } from "./whatsapp.js";
+import type { Messenger, SendResult } from "../messaging/messenger.js";
 
 export interface QuotationRecord {
   number: string;
@@ -25,7 +25,7 @@ export async function deliverQuotation(input: {
   callId: string;
   people: Record<Leg, Person>;
   db: Db | null;
-  whatsapp: WhatsApp | null;
+  whatsapp: Messenger | null;
   log: Log;
   now?: number;
 }): Promise<QuotationRecord> {

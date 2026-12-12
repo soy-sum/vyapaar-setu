@@ -10,7 +10,8 @@
 //   POST /calls/:id/confirm      the seller tapped Confirm at the read-back (token required)
 //   POST /calls/:id/skip         the seller skipped a required term: { term } (token required)
 //   GET  /whatsapp/webhook       Meta checks the webhook (hub.verify_token = WHATSAPP_VERIFY_TOKEN)
-//   POST /whatsapp/webhook       the buyer's button taps (signed with WHATSAPP_APP_SECRET)
+//   POST /whatsapp/webhook       the buyer's button taps, Meta (signed with WHATSAPP_APP_SECRET)
+//   POST /whatsapp/twilio        the buyer's text reply, Twilio sandbox (signed with TWILIO_AUTH_TOKEN)
 //   POST /deals/:id/bill/preview the draft bill as a PDF: { kind?, billDate?, note?, lang? } (token required)
 //   POST /deals/:id/bill         send the bill: { kind?, billDate?, note? } (token required)
 //   POST /deals/:id/remind       a payment reminder to the buyer on WhatsApp (token required)
@@ -39,8 +40,9 @@ import { deliverQuotation } from "./quotation/send.js";
 import { billPdf } from "./quotation/pdf.js";
 import { DealActionError, draftBill, remind, sendBill, type BillOptions } from "./deals/bill.js";
 import type { BillKind } from "@/lib/finale/bill";
-import { buttonReplies, handleReply, validSignature } from "./deals/replies.js";
-import { WhatsApp, whatsAppConfig } from "./quotation/whatsapp.js";
+import { buttonReplies, handleReply, handleTextReply, validSignature } from "./deals/replies.js";
+import { messengerFromEnv, type Messenger } from "./messaging/messenger.js";
+import { twilioConfig, validTwilioSignature } from "./messaging/twilio.js";
 import { EXOTEL_KEYS, hostOnly, KeyNotSetError, maskPhone, missing, requireSettings, SARVAM_KEYS, setting } from "./config.js";
 import { ExotelAdapter, ExotelError } from "./exotel/adapter.js";
 import type { Log } from "./log.js";
@@ -125,7 +127,7 @@ export interface ServerOptions {
   interpreter?: Interpreter;
   /** null = no database even if configured (tests). */
   db?: Db | null;
-  whatsapp?: WhatsApp | null;
+  whatsapp?: Messenger | null;
   /** How long an app call waits for the seller's browser to join (tests shorten it). */
   joinTimeoutMs?: number;
 }
@@ -196,12 +198,36 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
 
   const token = () => setting("WEBHOOK_SECRET", env);
   const database = () => (options.db === undefined ? (dbConfig(env) ? new Db(dbConfig(env)!) : null) : options.db);
-  const whatsappClient = () => (options.whatsapp === undefined ? (whatsAppConfig(env) ? new WhatsApp(whatsAppConfig(env)!, log) : null) : options.whatsapp);
+  const whatsappClient = () => (options.whatsapp === undefined ? messengerFromEnv(env, log) : options.whatsapp);
 
   /**
    * Meta's webhook (SPEC 14.7, step 2). GET: the one-time check with our verify token. POST:
    * button taps, accepted only with a valid signature; answered at once, handled after.
    */
+  /**
+   * Twilio's WhatsApp sandbox: the buyer's text reply to the summary ("1", "haan", "2" …). Only
+   * signed posts are taken; the signature covers the public URL, so PUBLIC_HOST must be the
+   * address set in the sandbox. Answered at once with an empty reply, handled after.
+   */
+  async function twilioWebhook(req: IncomingMessage, res: ServerResponse) {
+    if (req.method !== "POST") return json(res, 405, { error: "METHOD" });
+    const config = twilioConfig(env);
+    const host = setting("PUBLIC_HOST", env);
+    if (!config || !host) return json(res, 503, { error: "KEY_NOT_SET", missing: [...(config ? [] : ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_WHATSAPP_FROM"]), ...(host ? [] : ["PUBLIC_HOST"])] });
+    const fields = Object.fromEntries(new URLSearchParams(await readBody(req, 200_000)));
+    if (!validTwilioSignature(`https://${hostOnly(host)}/whatsapp/twilio`, fields, req.headers["x-twilio-signature"]?.toString(), config.authToken)) {
+      log.warn("twilio webhook: bad signature");
+      return json(res, 401, { error: "BAD_SIGNATURE" });
+    }
+    res.writeHead(200, { "Content-Type": "text/xml" });
+    res.end("<Response></Response>");
+    const db = database();
+    if (!db || !fields.From || !fields.Body) return;
+    await handleTextReply({ db, whatsapp: whatsappClient(), from: fields.From, text: fields.Body, log }).catch((error) =>
+      log.warn("whatsapp reply failed", { error: String((error as Error).message ?? error) }),
+    );
+  }
+
   async function whatsappWebhook(req: IncomingMessage, res: ServerResponse, url: URL) {
     if (req.method === "GET") {
       const verify = setting("WHATSAPP_VERIFY_TOKEN", env);
@@ -240,6 +266,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         return json(res, 200, { ok: true, missing: { exotel: missing(EXOTEL_KEYS, env), sarvam: missing(SARVAM_KEYS, env) }, activeLegs: modes.size });
       }
       if (url.pathname === "/whatsapp/webhook") return await whatsappWebhook(req, res, url);
+      if (url.pathname === "/whatsapp/twilio") return await twilioWebhook(req, res);
       if (url.pathname.startsWith("/exotel/") || url.pathname.startsWith("/test/") || url.pathname.startsWith("/calls") || url.pathname.startsWith("/deals/")) {
         if (!token()) return json(res, 503, { error: "KEY_NOT_SET", missing: ["WEBHOOK_SECRET"] });
         const given = url.searchParams.get("token") ?? req.headers["x-webhook-secret"]?.toString();
@@ -305,7 +332,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
             backupAfterMs(setting("INTERPRETER_BACKUP_AFTER_MS", env)),
           );
         })();
-        const whatsapp = options.whatsapp === undefined ? (whatsAppConfig(env) ? new WhatsApp(whatsAppConfig(env)!, log) : null) : options.whatsapp;
+        const whatsapp = whatsappClient();
         const id = randomUUID().slice(0, 8);
         // With a database, the call gets a row first, and every line is saved as it happens.
         // The call belongs to a deal: the one asked for (continued), or a new one (SPEC 14.2).

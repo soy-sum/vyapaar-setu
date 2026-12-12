@@ -67,7 +67,7 @@ describe("WhatsApp summary", () => {
     const buyer = summaryText(s, "bn-IN", "buyer", names, true)!;
     expect(buyer).toMatch(/^\*Soumya-এর তরফ থেকে ডিলের সারাংশ\*/);
     expect(buyer).toMatch(/₹87,320/);
-    expect(buyer).toMatch(/অর্ডার পাকা করুন, অথবা কিছু বদলান টিপুন।$/);
+    expect(buyer).toMatch(/অর্ডার পাকা করতে 1, কিছু বদলাতে 2 লিখে পাঠান।$/);
     expect(buyer).not.toMatch(/নিশ্চিত করছেন\?/);
     const seller = summaryText(s, "hi-IN", "seller", names, false)!;
     expect(seller).toMatch(/^Abhinav को सेतु ने यह भेजा:\n\n\*Soumya के साथ हुई बात \(अभी पक्की नहीं\)\*/);
