@@ -588,23 +588,24 @@ function askNext({ state, turn, actions }: Work, party: Party = turn.party) {
   const first = open[0];
   if (!first) return;
   first.asks = (first.asks ?? 0) + 1;
+  const attempt = first.asks;
   switch (first.kind) {
     case "price_unit": {
       const prices = open.flatMap((entry) => (entry.kind === "price_unit" ? [entry.item.price!] : []));
-      actions.push({ type: "ask_price_unit", to: party, prices });
+      actions.push({ type: "ask_price_unit", to: party, prices, attempt });
       return;
     }
     case "implausible_unit":
-      actions.push({ type: "ask_implausible_unit", to: party, price: first.item.price!, said: first.item.price_unit!, suggested: first.suggested });
+      actions.push({ type: "ask_implausible_unit", to: party, price: first.item.price!, said: first.item.price_unit!, suggested: first.suggested, attempt });
       return;
     case "quantity_unit":
-      actions.push({ type: "ask_quantity_unit", to: party, quantity: first.item.quantity! });
+      actions.push({ type: "ask_quantity_unit", to: party, quantity: first.item.quantity!, attempt });
       return;
     case "which_item":
-      actions.push({ type: "ask_which_item", to: party });
+      actions.push({ type: "ask_which_item", to: party, attempt });
       return;
     case "conflict":
-      actions.push({ type: "ask_conflict", to: party, ref: first.ref, from: first.from, to_value: first.to });
+      actions.push({ type: "ask_conflict", to: party, ref: first.ref, from: first.from, to_value: first.to, attempt });
   }
 }
 
@@ -619,7 +620,10 @@ function tryReadBack({ state, turn, actions }: Work, changed: boolean) {
     const party = askedParty(state, missing) ?? state.closingBy;
     if (changed || turn.party === state.closingBy || turn.party === party) {
       state.asked = missing;
-      actions.push({ type: "ask_missing", to: party, missing });
+      const key = JSON.stringify(missing);
+      const counts = (state.askCounts ??= {});
+      counts[key] = (counts[key] ?? 0) + 1;
+      actions.push({ type: "ask_missing", to: party, missing, attempt: counts[key] });
     }
     return;
   }

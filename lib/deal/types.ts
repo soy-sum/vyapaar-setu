@@ -169,6 +169,8 @@ export interface DealState {
   floors?: Floors;
   rules?: DealRules;
   gstRates?: GstRates;
+  /** How often each missing term has been asked at the close (so a second ask uses other words). */
+  askCounts?: Record<string, number>;
   /** Required terms the seller chose to leave out (the Skip on the quotation card). */
   skipped?: TermName[];
   lines: LineItem[];
@@ -198,12 +200,13 @@ export type Action =
   /** Speak a held offer, rebuilt from settled deal values so the units are exact. */
   | { type: "deliver_resolved"; to: Party; refs: FieldRef[]; heldTranslations: string[] }
   | { type: "didnt_catch"; to: Party; repeated: boolean }
-  | { type: "ask_price_unit"; to: Party; prices: number[] }
-  | { type: "ask_implausible_unit"; to: Party; price: number; said: PriceUnit; suggested: PriceUnit }
-  | { type: "ask_quantity_unit"; to: Party; quantity: number }
-  | { type: "ask_which_item"; to: Party }
-  | { type: "ask_conflict"; to: Party; ref: FieldRef; from: FieldValue; to_value: FieldValue }
-  | { type: "ask_missing"; to: Party; missing: MissingField }
+  /** `attempt` (13 Dec): which time this question is asked; from the second on, other words are used. */
+  | { type: "ask_price_unit"; to: Party; prices: number[]; attempt?: number }
+  | { type: "ask_implausible_unit"; to: Party; price: number; said: PriceUnit; suggested: PriceUnit; attempt?: number }
+  | { type: "ask_quantity_unit"; to: Party; quantity: number; attempt?: number }
+  | { type: "ask_which_item"; to: Party; attempt?: number }
+  | { type: "ask_conflict"; to: Party; ref: FieldRef; from: FieldValue; to_value: FieldValue; attempt?: number }
+  | { type: "ask_missing"; to: Party; missing: MissingField; attempt?: number }
   | { type: "ask_confirm"; to: Party }
   | { type: "ask_what_to_change"; to: Party }
   | { type: "read_back"; to: Party }

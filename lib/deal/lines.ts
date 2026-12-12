@@ -1,6 +1,6 @@
 // Turns engine actions into words, using the fixed templates in lib/i18n/setu-lines.ts.
 
-import { GST_RATE } from "@/lib/catalogue";
+import { CATALOGUE, GST_RATE } from "@/lib/catalogue";
 import { LABELS } from "@/lib/i18n/labels";
 import { fill, SETU_LINES } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
@@ -153,9 +153,14 @@ export function renderFloorNudge(offer: number, floor: number, line: LineItem, l
   });
 }
 
+/** Products said the way Setu knows them, as examples in a second ask ("for example E6013 2.5 mm"). */
+const CATALOGUE_OPTIONS = CATALOGUE.map((item) => `${item.grade} ${item.sizeMm} mm`).join(", ");
+
 /** The words for an action, in the language of whoever receives it. */
 export function renderAction(state: DealState, action: Action, language: LanguageCode): string {
   const t = SETU_LINES[language];
+  // A question asked again is put in other words (13 Dec): never repeated word for word.
+  const ask = (a: { attempt?: number }) => ((a.attempt ?? 1) >= 2 ? { ...t, ...t.again } : t);
   switch (action.type) {
     case "deliver":
       return action.translation;
@@ -165,33 +170,34 @@ export function renderAction(state: DealState, action: Action, language: Languag
     case "didnt_catch":
       return action.repeated ? `${t.didntCatch} ${t.moveCloser}` : t.didntCatch;
     case "ask_price_unit":
-      return fill(t.unitAmbiguity, { p: action.prices.map(formatNumber).join(`${t.and}₹`) });
+      return fill(ask(action).unitAmbiguity, { p: action.prices.map(formatNumber).join(`${t.and}₹`) });
     case "ask_implausible_unit":
-      return fill(t.implausibleUnit, {
+      return fill(ask(action).implausibleUnit, {
         said: priceText(action.price, action.said, language),
         suggested: priceText(action.price, action.suggested, language),
       });
     case "ask_quantity_unit":
-      return fill(t.quantityUnit, { quantity: formatNumber(action.quantity) });
+      return fill(ask(action).quantityUnit, { quantity: formatNumber(action.quantity) });
     case "ask_which_item":
-      return t.whichItem;
+      return fill(ask(action).whichItem, { options: CATALOGUE_OPTIONS });
     case "ask_conflict":
-      return fill(t.conflict, {
+      return fill(ask(action).conflict, {
         old: renderValue(action.ref, action.from, language),
         new: renderValue(action.ref, action.to_value, language),
       });
     case "ask_missing": {
       // Phone calls ask these in plain words ("GST अलग या शामिल?"); the browser demo never asks them.
       const missing = action.missing;
-      if ("term" in missing && missing.term === "gst") return t.gstQuestion;
-      if ("term" in missing && missing.term === "paymentTerms") return t.paymentQuestion;
-      if ("term" in missing && missing.term === "deliveryPlace") return t.placeQuestion;
+      const q = ask(action);
+      if ("term" in missing && missing.term === "gst") return q.gstQuestion;
+      if ("term" in missing && missing.term === "paymentTerms") return q.paymentQuestion;
+      if ("term" in missing && missing.term === "deliveryPlace") return q.placeQuestion;
       // An unmatched product (phone calls): the seller picks it on her card, or says it.
       if ("lineId" in missing && missing.field === "product") {
         const line = getLine(state, missing.lineId);
-        if (line.unmatched && line.product) return fill(t.pickProduct, { said: line.product });
+        if (line.unmatched && line.product) return fill(q.pickProduct, { said: line.product, options: CATALOGUE_OPTIONS });
       }
-      return fill(t.missingField, { field: renderMissing(state, missing, language) });
+      return fill(q.missingField, { field: renderMissing(state, missing, language) });
     }
     case "ask_confirm":
       return t.readBackEnding;

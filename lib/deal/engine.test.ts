@@ -350,7 +350,7 @@ describe("closing", () => {
   });
 
   it("asks for products when nothing has been discussed", () => {
-    expect(call().close("buyer")).toEqual([{ type: "ask_missing", to: "buyer", missing: { field: "items" } }]);
+    expect(call().close("buyer")).toEqual([{ type: "ask_missing", to: "buyer", attempt: 1, missing: { field: "items" } }]);
   });
 });
 
