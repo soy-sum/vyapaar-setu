@@ -221,3 +221,21 @@ describe("the buyer's text reply (Twilio)", () => {
     expect((await db.deal("d1")).status).toBe("changes_asked");
   });
 });
+
+describe("Retry for a summary or bill that did not go out", () => {
+  it("sends the saved summary again, marks it sent, and moves the deal on", async () => {
+    const { resendDocument } = await import("./resend.js");
+    const db = new MemDb("agreed_on_call");
+    const doc = await db.addDocument({ deal_id: "d1", kind: "summary", version: 1, recipient: "buyer", lang: "bn-IN", text: "সারাংশ", pdf_path: null, sent_at: null, wa_message_id: null });
+    expect(await resendDocument({ db: db as unknown as Db, whatsapp: null, dealId: "d1", documentId: doc.id, log: silentLog })).toEqual({ whatsapp: { ok: false, error: "WHATSAPP_NOT_SET" } });
+    const wa = new FakeWhatsApp();
+    const result = await resendDocument({ db: db as unknown as Db, whatsapp: wa as unknown as WhatsApp, dealId: "d1", documentId: doc.id, log: silentLog });
+    expect(result.whatsapp.ok).toBe(true);
+    expect(wa.sent[0]).toMatchObject({ to: BUYER.phone, kind: "buttons", text: "সারাংশ" });
+    expect(db.docs[0].sent_at).not.toBeNull();
+    expect((await db.deal("d1")).status).toBe("summary_sent");
+    // Already sent: nothing is sent twice.
+    await resendDocument({ db: db as unknown as Db, whatsapp: wa as unknown as WhatsApp, dealId: "d1", documentId: doc.id, log: silentLog });
+    expect(wa.sent).toHaveLength(1);
+  });
+});

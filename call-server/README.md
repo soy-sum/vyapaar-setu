@@ -262,6 +262,21 @@ Templates for real use (outside the 24-hour window each needs Meta's approval, c
 
 Each needs its own copy per language (hi, bn, pa, mr, kn, en); the texts are in `lib/i18n/messages.ts`.
 
+## Demo safety (12 Dec)
+
+- **Stale results are dropped.** Every interpreter result is tied to its turn: a late answer (the
+  turn timed out, or a newer one began) or a repeat never changes the deal (`DealDesk.claim`).
+- **Confirm once per read-back.** The card carries the read-back's `version`; a tap from an
+  earlier read-back is refused (`STALE_VERSION`), a second tap is `ALREADY_CONFIRMED`.
+- **Each WhatsApp message once.** Twilio's MessageSid and Meta's message id are claimed in memory
+  and in Supabase (`inbound_messages`) before the reply is handled.
+- **Post-call sends retry** (summary, bill, reminder): 3 tries, 1 s then 4 s apart, for passing
+  failures only; they run after the call has ended and never hold it up. Anything not sent shows
+  **Retry** on the deal page (`POST /deals/:id/resend`).
+- **Health and shutdown.** `GET /health` gives `liveCalls` and `draining`. Ctrl-C or SIGTERM stops
+  new calls (`503 DRAINING`), waits for live calls to end and their saves and messages to finish
+  (up to 10 minutes), then exits. A second Ctrl-C exits at once.
+
 ## Security
 
 - Keys live only in `call-server/.env` (ignored by git) or the host's environment settings.

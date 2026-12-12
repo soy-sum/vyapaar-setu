@@ -143,6 +143,13 @@ export interface EarlySpeech {
   complete: boolean;
 }
 
+/** A result for a turn that is no longer current (superseded, timed out or already applied): dropped. */
+export class StaleTurnError extends Error {
+  constructor(readonly turnId: number) {
+    super("STALE_TURN");
+  }
+}
+
 export interface TurnResult {
   outputs: Output[];
   expect: Leg | null;
@@ -160,6 +167,12 @@ export class DealDesk {
   private readonly languages: Record<Leg, LanguageCode>;
   /** Who said no at the last read-back, until the next one starts (for the card's yes/no slots). */
   private readBackNo: Leg | null = null;
+  /** Counts read-backs: the seller's Confirm counts once, for the read-back it was tapped on. */
+  readBackVersion = 0;
+  /** Was the deal being read back before the last change? (to count each new read-back once) */
+  private noteReadBack(before: string): void {
+    if (before !== "awaiting_confirmation" && this.deal.phase === "awaiting_confirmation") this.readBackVersion++;
+  }
 
   /**
    * `setup`: the seller's floors (private), the phone rules with her defaults (SPEC 14.5), and
@@ -173,7 +186,9 @@ export class DealDesk {
   /** The seller leaves a required term out (the Skip on the quotation card). */
   skip(term: TermName): TurnResult {
     const { state, actions } = skipTerm(this.deal, term);
+    const before = this.deal.phase;
     this.deal = state;
+    this.noteReadBack(before);
     const outputs = outputsFor(state, actions, this.languages);
     for (const leg of ["seller", "buyer"] as Leg[]) {
       const question = actions.filter((a) => a.to === leg && (a.type.startsWith("ask_") || a.type === "read_back")).at(-1);
@@ -225,13 +240,30 @@ export class DealDesk {
   }
 
   /** Handles one turn. Throws if the interpreter fails, so the caller can retry or ask again. */
-  async handle(speaker: Leg, text: string, digit?: string, signal?: AbortSignal, early?: Promise<EarlySpeech>): Promise<TurnResult> {
+  /** The newest turn the call asked about, and the turns already applied to the deal (demo safety, 12 Dec). */
+  private latestTurn = 0;
+  private readonly applied = new Set<number>();
+
+  /**
+   * A turn's result may change the deal only if it is the newest turn asked about and was not
+   * applied before; otherwise it is dropped. Turns without an id (tests, tools) are not checked.
+   */
+  private claim(turnId: number | undefined, signal?: AbortSignal): void {
+    signal?.throwIfAborted();
+    if (turnId === undefined) return;
+    if (turnId !== this.latestTurn || this.applied.has(turnId)) throw new StaleTurnError(turnId);
+    this.applied.add(turnId);
+  }
+
+  async handle(speaker: Leg, text: string, digit?: string, signal?: AbortSignal, early?: Promise<EarlySpeech>, turnId?: number): Promise<TurnResult> {
+    if (turnId !== undefined) this.latestTurn = Math.max(this.latestTurn, turnId);
     const listener = other(speaker);
     const answer = digitAnswer(digit) ?? (text ? yesNo(text) : null);
 
     if (this.check?.party === speaker && answer) {
       const { extraction } = this.check;
       this.check = null;
+      this.claim(turnId, signal);
       if (answer === "no") {
         this.note(speaker, text || digit!, null, null);
         return { outputs: [{ leg: speaker, phrase: "repeat" }], expect: speaker, finish: false };
@@ -244,6 +276,7 @@ export class DealDesk {
 
     // A bare yes or no (or 1 / 2) answers the read-back without the interpreter.
     if (answer && this.deal.phase === "awaiting_confirmation") {
+      this.claim(turnId, signal);
       return this.apply(speaker, answerExtraction(answer, text || digit!, this.languages[listener]));
     }
     // A key with nothing to answer is ignored.
@@ -259,6 +292,8 @@ export class DealDesk {
     signal?.throwIfAborted();
     // The fast path's speech must be finished (or abandoned) before the engine's outputs are known.
     const spoken = early ? await early : null;
+    // A late answer (the turn timed out, or a newer one began) must not change the deal.
+    this.claim(turnId, signal);
     if (needsNumberCheck(extraction)) {
       this.check = { party: speaker, extraction };
       this.note(speaker, text, null, null);
@@ -270,6 +305,7 @@ export class DealDesk {
   private apply(speaker: Leg, extraction: Extraction, early: EarlySpeech | null = null): TurnResult {
     const turn: DealTurn = { id: `t${++this.turnNo}`, party: speaker, at: Date.now(), extraction };
     const wasReadingBack = this.deal.phase === "awaiting_confirmation";
+    const before = this.deal.phase;
     let { state, actions } = processTurn(this.deal, turn);
     if (state.phase === "awaiting_confirmation") this.readBackNo = null;
     else if (wasReadingBack && state.phase === "negotiating") this.readBackNo = speaker;
@@ -280,6 +316,7 @@ export class DealDesk {
       actions = [...actions, ...closing.actions];
     }
     this.deal = state;
+    this.noteReadBack(before);
     // Already heard in full on the fast path: the plain translation is not said twice. Anything
     // else the engine says (a question, a private note, the read-back) still follows.
     const listener = other(speaker);
@@ -317,7 +354,7 @@ export class DealDesk {
 
   /** The live quotation card for the seller's app (SPEC 14.6). Seller only: it has her floors. */
   card(context: Omit<CardContext, "readBackNo"> = {}): LiveCard {
-    return buildCard(this.deal, { ...context, readBackNo: this.readBackNo });
+    return buildCard(this.deal, { ...context, readBackNo: this.readBackNo, version: this.readBackVersion });
   }
 
   /** Only the shared part: what the buyer may see. */

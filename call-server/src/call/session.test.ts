@@ -646,3 +646,34 @@ describe("sentence splitting and early safety", () => {
     expect(safeToSpeakEarly("दाम ज़्यादा है।", "bn-IN")).toBe(false);
   });
 });
+
+describe("the seller's Confirm counts once per read-back (12 Dec)", () => {
+  it("a tap from an earlier read-back is refused; the card says which read-back it shows", async () => {
+    const { phoneRules } = await import("@/lib/deal/state");
+    const script = {
+      "पचास बॉक्स 6013 ढाई, चौदह सौ अस्सी प्रति बॉक्स, एडवांस पेमेंट, सात दिन में डिलीवरी, GST अलग।": {
+        items: [item({ product_code: "E6013", size_mm: 2.5, quantity: 50, quantity_unit: "box", price: 1480, price_unit: "per_box" })],
+        terms: { credit_days: null, freight_paid_by: null, delivery_days: 7, gst: "extra" as const, payment_terms: "advance" as const, delivery_place: null },
+      },
+      "ঠিক আছে, ডিল ফাইনাল।": { intent: "close" as const },
+    };
+    const phone = new FakePhone();
+    const speech = new FakeSpeech();
+    const session = new CallSession("s1", SELLER, BUYER, {
+      phone, speech, interpreter: new ScriptedInterpreter(script), log: silentLog, interpretTimeoutMs: 50, markGraceMs: 30,
+      dealSetup: { rules: phoneRules({ freightPaidBy: "buyer", deliveryPlace: "Kolkata" }) },
+    });
+    phone.session = session;
+    const env = { phone, speech, session };
+    await connect(env);
+    await say(env, "seller", "पचास बॉक्स 6013 ढाई, चौदह सौ अस्सी प्रति बॉक्स, एडवांस पेमेंट, सात दिन में डिलीवरी, GST अलग।");
+    await say(env, "buyer", "ঠিক আছে, ডিল ফাইনাল।");
+    const card = session.live().card;
+    expect(card).toMatchObject({ status: "reading_back", version: 1 });
+    expect(session.confirmBySeller(0)).toBe("STALE_VERSION");
+    expect(session.confirmBySeller(card.version)).toBeNull();
+    expect(session.confirmBySeller(card.version)).toBe("ALREADY_CONFIRMED");
+    await tick(20);
+    expect(session.live().card.readBack).toEqual({ seller: true, buyer: null });
+  });
+});

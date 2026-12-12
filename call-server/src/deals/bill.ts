@@ -12,10 +12,11 @@ import { fill } from "@/lib/i18n/setu-lines";
 import type { LanguageCode } from "@/lib/languages";
 import type { Log } from "../log.js";
 import { billPdf } from "../quotation/pdf.js";
+import { sendWithRetry } from "./retry.js";
 import type { Messenger, SendResult } from "../messaging/messenger.js";
 
 export class DealActionError extends Error {
-  constructor(readonly code: "NOT_CONFIRMED" | "NOT_BILLED" | "NO_TERMS" | "LINE_INCOMPLETE" | "BAD_DATE") {
+  constructor(readonly code: "NOT_CONFIRMED" | "NOT_BILLED" | "NO_TERMS" | "LINE_INCOMPLETE" | "BAD_DATE" | "NOT_FOUND") {
     super(code);
   }
 }
@@ -66,7 +67,7 @@ export async function sendBill(input: { db: Db; whatsapp: Messenger | null; deal
       const path = files[leg];
       const mediaUrl = path ? await Promise.resolve().then(() => db.signedUrl(path, 86_400)).catch(() => undefined) : undefined;
       sent[leg] = phones[leg]
-        ? await whatsapp.sendPdf(phones[leg]!, pdf, `${bill.number}.pdf`, fill(m.billCaption, { kind: bill.kind === "proforma" ? m.bill.proforma : m.bill.estimate, number: bill.number, seller: bill.seller.business ?? bill.seller.name }), mediaUrl)
+        ? await sendWithRetry(() => whatsapp.sendPdf(phones[leg]!, pdf, `${bill.number}.pdf`, fill(m.billCaption, { kind: bill.kind === "proforma" ? m.bill.proforma : m.bill.estimate, number: bill.number, seller: bill.seller.business ?? bill.seller.name }), mediaUrl))
         : { ok: false, error: "NO_PHONE" };
     }
     const result = sent[leg];
@@ -94,7 +95,7 @@ export async function remind(input: { db: Db; whatsapp: Messenger | null; dealId
   const m = MESSAGES[buyer.language];
   const date = new Intl.DateTimeFormat(`${buyer.language}-u-nu-latn`, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${deal.due_date}T00:00:00Z`));
   const text = fill(m.reminder, { buyer: buyer.name, seller: seller.business_name ?? seller.name, amount: formatINR(total), number: bill?.text ?? "", date });
-  const result = whatsapp ? await whatsapp.sendText(buyer.phone, text) : { ok: false as const, error: "WHATSAPP_NOT_SET" };
+  const result = whatsapp ? await sendWithRetry(() => whatsapp.sendText(buyer.phone, text)) : { ok: false as const, error: "WHATSAPP_NOT_SET" };
   log.info("reminder", { deal: deal.id, sent: result.ok });
   return { text, whatsapp: result.ok ? { ok: true } : result };
 }

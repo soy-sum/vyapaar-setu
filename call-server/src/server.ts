@@ -15,6 +15,7 @@
 //   POST /deals/:id/bill/preview the draft bill as a PDF: { kind?, billDate?, note?, lang? } (token required)
 //   POST /deals/:id/bill         send the bill: { kind?, billDate?, note? } (token required)
 //   POST /deals/:id/remind       a payment reminder to the buyer on WhatsApp (token required)
+//   POST /deals/:id/resend       send a summary or bill again that did not go out: { documentId } (token required)
 //   WS   /browser/<join token>   app-to-phone: the seller's browser is her side of the call
 //   WS   /media                  the call's audio, both ways                 (token required)
 
@@ -41,6 +42,8 @@ import { deliverQuotation } from "./quotation/send.js";
 import { billPdf } from "./quotation/pdf.js";
 import { DealActionError, draftBill, remind, sendBill, type BillOptions } from "./deals/bill.js";
 import type { BillKind } from "@/lib/finale/bill";
+import { InboundOnce } from "./deals/inbound.js";
+import { resendDocument } from "./deals/resend.js";
 import { buttonReplies, handleReply, handleTextReply, validSignature } from "./deals/replies.js";
 import { messengerFromEnv, type Messenger } from "./messaging/messenger.js";
 import { twilioConfig, validTwilioSignature } from "./messaging/twilio.js";
@@ -200,6 +203,26 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
   }
 
   const token = () => setting("WEBHOOK_SECRET", env);
+  const inbound = new InboundOnce(log);
+  /** Shutting down: no new calls; live ones finish (demo safety, 12 Dec). */
+  let draining = false;
+  /** Saving and post-call sends still running after a call ended. */
+  const finishing = new Set<Promise<unknown>>();
+  const liveCalls = () => [...sessions.values()].filter((s) => s.state.phase !== "ended").length;
+
+  /**
+   * Graceful shutdown: refuses new calls, then waits until every live call has ended and its
+   * record and messages are saved (or until `timeoutMs`). True if nothing was cut short.
+   */
+  async function drain(timeoutMs = 10 * 60_000): Promise<boolean> {
+    draining = true;
+    const until = Date.now() + timeoutMs;
+    while (Date.now() < until) {
+      if (liveCalls() === 0 && finishing.size === 0) return true;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return false;
+  }
   const database = () => (options.db === undefined ? (dbConfig(env) ? new Db(dbConfig(env)!) : null) : options.db);
   const whatsappClient = () => (options.whatsapp === undefined ? messengerFromEnv(env, log) : options.whatsapp);
 
@@ -226,6 +249,11 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
     res.end("<Response></Response>");
     const db = database();
     if (!db || !fields.From || !fields.Body) return;
+    // Twilio retries a webhook it thinks failed: each MessageSid is handled once.
+    if (fields.MessageSid && !(await inbound.claim(db, "twilio", fields.MessageSid))) {
+      log.info("whatsapp repeat ignored", { provider: "twilio" });
+      return;
+    }
     await handleTextReply({ db, whatsapp: whatsappClient(), from: fields.From, text: fields.Body, log }).catch((error) =>
       log.warn("whatsapp reply failed", { error: String((error as Error).message ?? error) }),
     );
@@ -258,6 +286,10 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
     const replies = buttonReplies(body);
     if (!db || replies.length === 0) return;
     for (const reply of replies) {
+      if (!(await inbound.claim(db, "meta", reply.messageId))) {
+        log.info("whatsapp repeat ignored", { provider: "meta" });
+        continue;
+      }
       await handleReply({ db, whatsapp: whatsappClient(), reply, log }).catch((error) => log.warn("whatsapp reply failed", { error: String((error as Error).message ?? error) }));
     }
   }
@@ -266,7 +298,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
     const url = new URL(req.url ?? "/", "http://local");
     try {
       if (req.method === "GET" && url.pathname === "/health") {
-        return json(res, 200, { ok: true, missing: { exotel: missing(EXOTEL_KEYS, env), sarvam: missing(SARVAM_KEYS, env) }, activeLegs: modes.size });
+        return json(res, 200, { ok: !draining, draining, liveCalls: liveCalls(), missing: { exotel: missing(EXOTEL_KEYS, env), sarvam: missing(SARVAM_KEYS, env) }, activeLegs: modes.size });
       }
       if (url.pathname === "/whatsapp/webhook") return await whatsappWebhook(req, res, url);
       if (url.pathname === "/whatsapp/twilio") return await twilioWebhook(req, res);
@@ -294,6 +326,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         log.info("test call", { sessionId, mode: kind, to: maskPhone(to) });
         return json(res, 200, { sessionId, callId, mode: kind });
       }
+      if (req.method === "POST" && url.pathname === "/calls/start" && draining) return json(res, 503, { error: "DRAINING" });
       if (req.method === "POST" && url.pathname === "/calls/start") {
         const body = JSON.parse((await readBody(req)) || "{}") as { seller?: unknown; buyer?: unknown; buyerId?: unknown; mode?: unknown; dealId?: unknown };
         // "app": the seller talks in her browser and only the buyer is phoned.
@@ -368,7 +401,12 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
           if (app) browser.notify(id, { type: "ended", reason });
           // Kept for an hour after it ends so its record can still be read.
           setTimeout(() => sessions.delete(id), 3_600_000).unref();
-          if (recorder) void recorder.finish(session, reason, whatsapp, buyerId!);
+          if (recorder) {
+            // Never blocks the call ending; a shutdown waits for it.
+            const done = recorder.finish(session, reason, whatsapp, buyerId!).catch(() => {});
+            finishing.add(done);
+            void done.finally(() => finishing.delete(done));
+          }
           else if (reason === "confirmed" && whatsapp) {
             void deliverQuotation({ deal: session.desk.deal, callId: randomUUID(), people: { seller: session.seller, buyer: session.buyer }, db: null, whatsapp, log }).catch((error) =>
               log.warn("quotation failed", { error: String((error as Error).message ?? error) }),
@@ -379,7 +417,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         const join = joinToken ? `wss://${hostOnly(setting("PUBLIC_HOST", env)!)}/browser/${joinToken}` : null;
         return json(res, 200, { id, callId: recorder?.row.id ?? null, dealId: recorder?.deal.id ?? null, phase: session.state.phase, mode: app ? "app" : "phone", join });
       }
-      const dealMatch = /^\/deals\/([\w-]+)\/(bill\/preview|bill|remind)$/.exec(url.pathname);
+      const dealMatch = /^\/deals\/([\w-]+)\/(bill\/preview|bill|remind|resend)$/.exec(url.pathname);
       if (req.method === "POST" && dealMatch) {
         const db = database();
         if (!db) return json(res, 503, { error: "KEY_NOT_SET", missing: ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"] });
@@ -398,6 +436,10 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
           return res.end(pdf);
         }
         if (action === "bill") return json(res, 200, await sendBill({ db, whatsapp: whatsappClient(), dealId, options, log }));
+        if (action === "resend") {
+          if (typeof body.documentId !== "string") return json(res, 400, { error: "BAD_REQUEST" });
+          return json(res, 200, await resendDocument({ db, whatsapp: whatsappClient(), dealId, documentId: body.documentId, log }));
+        }
         return json(res, 200, await remind({ db, whatsapp: whatsappClient(), dealId, log }));
       }
       const tapMatch = /^\/calls\/([\w-]+)\/(confirm|skip)$/.exec(url.pathname);
@@ -405,9 +447,10 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         const session = sessions.get(tapMatch[1]);
         if (!session) return json(res, 404, { error: "UNKNOWN_CALL" });
         let refused: string | null;
-        if (tapMatch[2] === "confirm") refused = session.confirmBySeller();
+        const tapBody = JSON.parse((await readBody(req)) || "{}") as { term?: unknown; version?: unknown };
+        if (tapMatch[2] === "confirm") refused = session.confirmBySeller(typeof tapBody.version === "number" ? tapBody.version : undefined);
         else {
-          const { term } = JSON.parse((await readBody(req)) || "{}") as { term?: unknown };
+          const { term } = tapBody;
           refused = typeof term === "string" && (ALL_TERM_NAMES as string[]).includes(term) ? session.skipBySeller(term as TermName) : "NOT_MISSING";
         }
         return refused ? json(res, 409, { error: refused }) : json(res, 200, { ok: true });
@@ -459,5 +502,5 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
     });
   });
 
-  return { server, phone, sessions, browser };
+  return { server, phone, sessions, browser, drain, liveCalls };
 }

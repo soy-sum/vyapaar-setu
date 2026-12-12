@@ -23,6 +23,8 @@ export type CardStatus = "drafting" | "reading_back" | "agreed_on_call";
 
 export interface LiveCard {
   status: CardStatus;
+  /** Which read-back this is: the seller's Confirm is accepted once, for this version only. */
+  version: number;
   items: { id: string; label: string; quantity: CardFigure; rate: CardFigure; amount: number | null }[];
   terms: {
     freight: CardFigure;
@@ -56,6 +58,8 @@ export interface CardContext {
   lastRates?: Record<string, Price>;
   /** Who said no at the last read-back, until the next one starts. */
   readBackNo?: Party | null;
+  /** The read-back's version (the call server counts them). */
+  version?: number;
 }
 
 const EN = "en-IN";
@@ -122,6 +126,7 @@ export function buildCard(state: DealState, context: CardContext = {}): LiveCard
 
   return {
     status,
+    version: context.version ?? 0,
     items: state.lines.map((line) => ({
       id: line.id,
       label: lineLabel(line),

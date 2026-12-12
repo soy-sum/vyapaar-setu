@@ -282,6 +282,18 @@ export class Db {
     return this.request<TurnRow[]>(`turns?call_id=eq.${encodeURIComponent(callId)}&seq=gt.${afterSeq}&select=*&order=seq.asc`);
   }
 
+  // ---- Inbound messages, each handled once (demo safety, 12 Dec) ----
+
+  /** True the first time this provider message id is seen; false for a repeat. */
+  async claimInbound(provider: "twilio" | "meta", messageId: string): Promise<boolean> {
+    const rows = await this.request<unknown[]>("inbound_messages", {
+      method: "POST",
+      body: { provider, message_id: messageId },
+      prefer: "resolution=ignore-duplicates,return=representation",
+    });
+    return Array.isArray(rows) && rows.length > 0;
+  }
+
   // ---- Phone sign-in (Supabase Auth, SMS OTP; SPEC 14.8) ----
 
   /**
@@ -331,6 +343,16 @@ export class Db {
       signal: AbortSignal.timeout(15_000),
     }).catch(() => null);
     if (!response?.ok) throw new DbError("DB_FAILED", response?.status);
+  }
+
+  /** A saved file's bytes (to send a bill again). */
+  async download(path: string): Promise<Buffer> {
+    const response = await this.fetchImpl(`${this.config.url}/storage/v1/object/quotations/${path}`, {
+      headers: this.auth(),
+      signal: AbortSignal.timeout(15_000),
+    }).catch(() => null);
+    if (!response?.ok) throw new DbError(response?.status === 404 ? "NOT_FOUND" : "DB_FAILED", response?.status);
+    return Buffer.from(await response.arrayBuffer());
   }
 
   /** A link that works for a while without any key. */

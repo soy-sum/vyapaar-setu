@@ -92,7 +92,7 @@ export function QuotationCard({
   const by = (party: "seller" | "buyer") => (party === "seller" ? "you" : buyer.name);
   const status = STATUS[card.status];
 
-  const tap = async (key: string, body: { kind: "confirm" } | { kind: "skip"; term: string }) => {
+  const tap = async (key: string, body: { kind: "confirm"; version?: number } | { kind: "skip"; term: string }) => {
     setBusy(key);
     setError(null);
     const result = await api(`/calls/${callId}/tap`, { method: "POST", body });
@@ -218,7 +218,7 @@ export function QuotationCard({
       {/* One main action, pinned at the bottom on a phone */}
       {canConfirm && (
         <div className="sticky bottom-0 -mx-5 mt-4 border-t border-line bg-surface px-5 pb-1 pt-3">
-          <button type="button" className={`${PRIMARY} w-full text-lg`} disabled={busy !== null} onClick={() => tap("confirm", { kind: "confirm" })}>
+          <button type="button" className={`${PRIMARY} w-full text-lg`} disabled={busy !== null} onClick={() => tap("confirm", { kind: "confirm", version: card.version })}>
             {busy === "confirm" ? "Confirming…" : "Confirm: counts as your yes"}
           </button>
           <p className="mt-1 text-center text-[13px] text-muted">Or say yes on the call.</p>

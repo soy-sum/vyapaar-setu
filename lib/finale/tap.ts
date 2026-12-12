@@ -5,11 +5,12 @@ import { errorResponse } from "@/lib/server/http";
 import { callServer, notSet } from "./api";
 import type { Db } from "./db";
 
-export type Tap = { kind: "confirm" } | { kind: "skip"; term: string };
+export type Tap = { kind: "confirm"; version?: number } | { kind: "skip"; term: string };
 
 const REFUSED: Record<string, string> = {
   NOT_READING_BACK: "Setu has not read the terms back yet.",
   ALREADY_CONFIRMED: "Your yes is already counted.",
+  STALE_VERSION: "The terms changed since you tapped. Check the new read-back and tap again.",
   NOT_MISSING: "That term is not waiting to be agreed.",
   CALL_ENDED: "The call has ended.",
   UNKNOWN_CALL: "This call is not running any more.",
@@ -26,7 +27,7 @@ export async function sendTap(db: Db, callId: string, tap: Tap): Promise<Respons
     response = await fetch(`${server.url}/calls/${encodeURIComponent(call.session_id)}/${tap.kind}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-webhook-secret": server.secret },
-      body: JSON.stringify(tap.kind === "skip" ? { term: tap.term } : {}),
+      body: JSON.stringify(tap.kind === "skip" ? { term: tap.term } : tap.version !== undefined ? { version: tap.version } : {}),
       signal: AbortSignal.timeout(8_000),
     });
   } catch {

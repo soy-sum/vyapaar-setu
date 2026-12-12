@@ -7,6 +7,7 @@ import type { Db, DealRow } from "@/lib/finale/db";
 import { summaryText } from "@/lib/finale/summary";
 import type { DealState } from "@/lib/deal/types";
 import { MESSAGES } from "@/lib/i18n/messages";
+import { sendWithRetry } from "./retry.js";
 import type { Person } from "../call/session.js";
 import type { Log } from "../log.js";
 import type { Messenger, SendResult } from "../messaging/messenger.js";
@@ -43,14 +44,14 @@ export async function sendSummary(input: {
   if (whatsapp) {
     const m = MESSAGES[people.buyer.language];
     sent.buyer = people.buyer.phone
-      ? await whatsapp.sendChoice(people.buyer.phone, buyerText, [{ id: replyId("confirm", buyerDoc.id), title: m.confirmButton }, { id: replyId("change", buyerDoc.id), title: m.changeButton }])
+      ? await sendWithRetry(() => whatsapp.sendChoice(people.buyer.phone, buyerText, [{ id: replyId("confirm", buyerDoc.id), title: m.confirmButton }, { id: replyId("change", buyerDoc.id), title: m.changeButton }]))
       : { ok: false, error: "NO_PHONE" };
     if (sent.buyer.ok) await db.updateDocument(buyerDoc.id, { sent_at: new Date().toISOString(), wa_message_id: sent.buyer.messageId });
   }
 
   const sellerDoc = await db.addDocument({ deal_id: deal.id, kind: "summary", version, recipient: "seller", lang: people.seller.language, text: sellerText, pdf_path: null, sent_at: null, wa_message_id: null });
   if (whatsapp) {
-    sent.seller = people.seller.phone ? await whatsapp.sendText(people.seller.phone, sellerText) : { ok: false, error: "NO_PHONE" };
+    sent.seller = people.seller.phone ? await sendWithRetry(() => whatsapp.sendText(people.seller.phone, sellerText)) : { ok: false, error: "NO_PHONE" };
     if (sent.seller.ok) await db.updateDocument(sellerDoc.id, { sent_at: new Date().toISOString(), wa_message_id: sent.seller.messageId });
   }
 

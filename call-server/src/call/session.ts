@@ -12,7 +12,7 @@ import { isOpen, initialState, other, step, type Action, type CoordinatorEvent, 
 import { optionsText, PHRASES_FOR, phraseText, type PhraseKey } from "./phrases.js";
 import { rms } from "../audio.js";
 import type { Listener, Speech, Voice } from "./speech.js";
-import { DealDesk, forSpeech, type DealSetup, type EarlySpeech, type Interpreter, type RecordEntry, type TurnResult } from "./deal-desk.js";
+import { DealDesk, StaleTurnError, forSpeech, type DealSetup, type EarlySpeech, type Interpreter, type RecordEntry, type TurnResult } from "./deal-desk.js";
 import { SentenceSplitter, safeToSpeakEarly, type FastInput } from "./fast-translate.js";
 import { cardEvents, type CardContext, type CardEvent, type LiveCard } from "@/lib/deal/card";
 import type { TermName } from "@/lib/deal/types";
@@ -68,7 +68,7 @@ export interface LiveView {
 }
 
 /** Why a tap on the card was not taken. */
-export type TapRefused = "NOT_READING_BACK" | "ALREADY_CONFIRMED" | "NOT_MISSING" | "CALL_ENDED";
+export type TapRefused = "NOT_READING_BACK" | "ALREADY_CONFIRMED" | "STALE_VERSION" | "NOT_MISSING" | "CALL_ENDED";
 
 export interface SessionHooks {
   record?(entry: RecordEntry): void;
@@ -107,7 +107,7 @@ export class CallSession {
   private readonly timer = new TurnTimer();
   private onEnd: ((reason: EndReason) => void)[] = [];
   /** The seller's taps on her card, waiting for the call to be free. */
-  private taps: { key: string; work: () => Promise<TurnResult> | TurnResult | null }[] = [];
+  private taps: { key: string; work: (turnId: number) => Promise<TurnResult> | TurnResult | null }[] = [];
   private tapNo = 0;
   private lastLive: { card: LiveCard; json: string } | null = null;
 
@@ -227,11 +227,19 @@ export class CallSession {
   }
 
   /** The seller tapped Confirm at the read-back: counts exactly like her spoken yes. */
-  confirmBySeller(): TapRefused | null {
+  confirmBySeller(version?: number): TapRefused | null {
     if (this.state.phase === "ended") return "CALL_ENDED";
     if (this.desk.deal.phase !== "awaiting_confirmation") return "NOT_READING_BACK";
+    // A tap from an earlier read-back (the terms changed since) does not count for this one.
+    if (version !== undefined && version !== this.desk.readBackVersion) return "STALE_VERSION";
     if (this.desk.deal.confirmations.seller || this.taps.some((t) => t.key.startsWith("confirm"))) return "ALREADY_CONFIRMED";
-    this.tap("confirm", () => (this.desk.deal.phase === "awaiting_confirmation" ? this.desk.handle("seller", "Confirmed on the app", "1") : null));
+    const tappedOn = this.desk.readBackVersion;
+    // Checked again when it runs: the read-back may have changed while Setu was speaking.
+    this.tap("confirm", (turnId) =>
+      this.desk.deal.phase === "awaiting_confirmation" && this.desk.readBackVersion === tappedOn && !this.desk.deal.confirmations.seller
+        ? this.desk.handle("seller", "Confirmed on the app", "1", undefined, undefined, turnId)
+        : null,
+    );
     return null;
   }
 
@@ -239,11 +247,11 @@ export class CallSession {
   skipBySeller(term: TermName): TapRefused | null {
     if (this.state.phase === "ended") return "CALL_ENDED";
     if (!missingFields(this.desk.deal).some((m) => "term" in m && m.term === term) || !this.desk.deal.rules?.required.includes(term)) return "NOT_MISSING";
-    this.tap(`skip-${term}`, () => (this.desk.deal.phase === "negotiating" ? this.desk.skip(term) : null));
+    this.tap(`skip-${term}`, (_turnId) => (this.desk.deal.phase === "negotiating" ? this.desk.skip(term) : null));
     return null;
   }
 
-  private tap(kind: string, work: () => Promise<TurnResult> | TurnResult | null): void {
+  private tap(kind: string, work: (turnId: number) => Promise<TurnResult> | TurnResult | null): void {
     this.taps.push({ key: `${kind}-${++this.tapNo}`, work });
     if (this.state.phase === "listening") this.dispatch({ type: "app_turn", leg: "seller", key: this.taps[0].key });
   }
@@ -253,7 +261,7 @@ export class CallSession {
     const tap = index >= 0 ? this.taps.splice(index, 1)[0] : null;
     let result: TurnResult | null = null;
     try {
-      result = tap ? await tap.work() : null;
+      result = tap ? await tap.work(turnId) : null;
     } catch (error) {
       this.deps.log.warn("tap failed", { session: this.id, key, error: String((error as Error).message ?? error) });
     }
@@ -414,7 +422,7 @@ export class CallSession {
     // One answer is waited for until the deadline. Only a real error (not slowness) is tried again.
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
-        const result = await Promise.race([this.desk.handle(speaker, text, digit, controller.signal, early), timedOut]);
+        const result = await Promise.race([this.desk.handle(speaker, text, digit, controller.signal, early, turnId), timedOut]);
         stop();
         this.timer.mark("translation", { once: true });
         const answered = this.deps.interpreter.lastAnswer?.() ?? null;
@@ -431,6 +439,12 @@ export class CallSession {
         if (!result.outputs.some((o) => "text" in o && o.leg === other(speaker))) this.timer.finish();
         return;
       } catch (error) {
+        if (error instanceof StaleTurnError) {
+          // Superseded or already answered: the call has moved on, so this result is dropped.
+          stop();
+          this.deps.log.info("turn result dropped", { session: this.id, turn: turnId });
+          return;
+        }
         this.deps.log.warn("interpretation failed", { session: this.id, turn: turnId, attempt, error: String((error as Error).message ?? error) });
         if (controller.signal.aborted) break;
       }

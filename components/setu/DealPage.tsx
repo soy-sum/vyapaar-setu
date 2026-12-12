@@ -140,6 +140,33 @@ function BillReview({ data, onSent }: { data: DealData; onSent: () => void }) {
   );
 }
 
+/** Sends a summary or bill again that did not go out (it is sent exactly as saved). */
+function RetryButton({ dealId, documentId, onDone }: { dealId: string; documentId: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div className="mt-1">
+      <button
+        type="button"
+        className={`${SECONDARY} min-h-9 px-3 py-1 text-sm`}
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          const result = await api<{ whatsapp: { ok: boolean; error?: string } }>(`/deals/${dealId}/resend`, { method: "POST", body: { documentId } });
+          setBusy(false);
+          if (!result.ok) return setError(problem(result));
+          if (!result.data.whatsapp.ok) return setError(`Still not sent (${result.data.whatsapp.error ?? "WhatsApp"}). Check WhatsApp is set up, and that they joined the sandbox.`);
+          onDone();
+        }}
+      >
+        {busy ? "Sending…" : "Retry"}
+      </button>
+      <ErrorLine text={error} />
+    </div>
+  );
+}
+
 export function DealPage({ dealId }: { dealId: string }) {
   const [data, setData] = useState<DealData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -245,6 +272,7 @@ export function DealPage({ dealId }: { dealId: string }) {
                     {doc.buyer_reply === "confirm" && ` · ${buyer.name} tapped Confirm order`}
                     {doc.buyer_reply === "change" && ` · ${buyer.name} asked for a change`}
                   </p>
+                  {!doc.sent_at && doc.kind !== "quotation" && <RetryButton dealId={deal.id} documentId={doc.id} onDone={() => void load()} />}
                   {data.links[doc.id] && <a className="font-semibold text-seller underline" href={data.links[doc.id]} target="_blank" rel="noreferrer">Open PDF</a>}
                   {doc.kind === "summary" && doc.text && (
                     <details className="mt-1"><summary className="cursor-pointer text-muted">What {buyer.name} got</summary><p lang={doc.lang ?? undefined} className="mt-1 whitespace-pre-line rounded-lg bg-surface-2 p-2">{doc.text}</p></details>
