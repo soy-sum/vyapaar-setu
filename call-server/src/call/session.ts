@@ -8,7 +8,7 @@ import { EndpointDetector } from "../endpoint.js";
 import type { Log } from "../log.js";
 import type { Leg, LegEvent, TelephonyAdapter } from "../telephony.js";
 import { TurnTimer, type TurnTiming } from "../timing.js";
-import { isOpen, initialState, other, step, type Action, type CoordinatorEvent, type CoordinatorState, type EndReason } from "./coordinator.js";
+import { isOpen, mayQueue, initialState, other, step, type Action, type CoordinatorEvent, type CoordinatorState, type EndReason } from "./coordinator.js";
 import { optionsText, PHRASES_FOR, phraseText, type PhraseKey } from "./phrases.js";
 import { rms } from "../audio.js";
 import type { Listener, Speech, Voice } from "./speech.js";
@@ -161,7 +161,10 @@ export class CallSession {
     // Half-duplex: a leg's voice counts only while it may speak. Otherwise its recogniser
     // hears silence, so neither the other side nor our own playback is transcribed.
     if (!isOpen(this.state, leg)) {
-      runtime.listener.send(pcmToBuffer(silence(samplesToMs(pcm.length))));
+      // Not this leg's turn: its words are still heard and kept for its next turn (12 Dec),
+      // unless Setu's voice is playing to it.
+      if (mayQueue(this.state, leg)) runtime.listener.send(pcmToBuffer(pcm));
+      else runtime.listener.send(pcmToBuffer(silence(samplesToMs(pcm.length))));
       return;
     }
     runtime.listener.send(pcmToBuffer(pcm));

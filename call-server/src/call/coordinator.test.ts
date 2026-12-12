@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isOpen, initialState, step, type Action, type CoordinatorEvent, type CoordinatorState } from "./coordinator.js";
+import { isOpen, initialState, step, type Action, type CoordinatorEvent, type CoordinatorState, mayQueue } from "./coordinator.js";
 import { PHRASE_KEYS, phraseText } from "./phrases.js";
 
 /** Runs events in order and returns the final state and every action. */
@@ -71,17 +71,17 @@ describe("coordinator", () => {
     expect(kinds(r.actions)).toEqual(["chime:seller", "say:seller:filler", "interpret"]);
     const turnId = r.state.turn!.id;
 
-    // The buyer talking over her is ignored until the turn has played.
+    // The buyer talking over her is kept (12 Dec), not dropped: it becomes his turn once hers has played.
     r = run([{ type: "transcript", leg: "buyer", text: "হ্যালো" }, { type: "interpreted", turnId, outputs: [{ leg: "buyer", text: "৫০ বাক্স লাগবে?" }] }], r.state);
     expect(kinds(r.actions)).toEqual(["speak:buyer"]);
     expect(r.actions[0]).toMatchObject({ text: "৫০ বাক্স লাগবে?" });
     expect(r.state.phase).toBe("speaking");
+    expect(r.state.queued).toEqual([{ leg: "buyer", text: "হ্যালো" }]);
 
     r = playAll(r.state);
-    expect(r.state.phase).toBe("listening");
+    expect(r.state.turn).toMatchObject({ speaker: "buyer", text: "হ্যালো" });
+    expect(r.state.queued).toEqual([]);
     state = r.state;
-    r = run([{ type: "transcript", leg: "buyer", text: "হ্যাঁ, লাগবে।" }], state);
-    expect(r.state.turn?.speaker).toBe("buyer");
   });
 
   it("waits for both the filler and the translation to finish before listening again", () => {
@@ -324,5 +324,37 @@ describe("returning buyer (SPEC 14.4)", () => {
     expect(kinds(unclear.actions)[0]).toBe("say:buyer:returningConsent");
     const no = run([{ type: "transcript", leg: "buyer", text: "না" }], r.state);
     expect(kinds(no.actions)).toEqual(["say:buyer:consentDeclined", "say:seller:buyerDeclined"]);
+  });
+});
+
+describe("speech out of turn (12 Dec)", () => {
+  it("while Setu waits on the seller, the buyer is told once to wait, and his words go right after her answer", () => {
+    let { state } = connected();
+    let r = run([{ type: "transcript", leg: "seller", text: "रेट चौदह सौ अस्सी।" }], state);
+    // Setu asks the seller a question (per box or per kg?): only she may answer now.
+    r = run([{ type: "interpreted", turnId: r.state.turn!.id, outputs: [{ leg: "seller", text: "प्रति बॉक्स या प्रति किलो?" }], expect: "seller" }], r.state);
+    r = playAll(r.state);
+    expect(r.state).toMatchObject({ phase: "listening", expect: "seller" });
+    r = run([{ type: "transcript", leg: "buyer", text: "আমি একটা কথা বলি?" }], r.state);
+    expect(kinds(r.actions)).toEqual(["say:buyer:waitTurn"]);
+    r = run([{ type: "transcript", leg: "buyer", text: "দামটা বেশি।" }], playAll(r.state).state);
+    expect(kinds(r.actions)).toEqual([]);
+    // Her answer is taken first; once it has played, both of his lines go, as one turn.
+    r = run([{ type: "transcript", leg: "seller", text: "प्रति बॉक्स।" }], r.state);
+    expect(r.state.turn).toMatchObject({ speaker: "seller", text: "प्रति बॉक्स।" });
+    r = run([{ type: "interpreted", turnId: r.state.turn!.id, outputs: [{ leg: "buyer", text: "প্রতি বাক্স ₹1,480" }] }], r.state);
+    r = playAll(r.state);
+    expect(r.state.turn).toMatchObject({ speaker: "buyer", text: "আমি একটা কথা বলি? দামটা বেশি।" });
+    expect(r.state.queued).toEqual([]);
+  });
+
+  it("a leg is heard for later only while nothing plays to it", () => {
+    let { state } = connected();
+    let r = run([{ type: "transcript", leg: "seller", text: "नमस्ते" }], state);
+    expect(mayQueue(r.state, "buyer")).toBe(true);
+    // The filler is playing to the seller: her own line is not listened to meanwhile.
+    expect(mayQueue(r.state, "seller")).toBe(false);
+    r = run([{ type: "interpreted", turnId: r.state.turn!.id, outputs: [{ leg: "buyer", text: "নমস্কার" }] }], r.state);
+    expect(mayQueue(r.state, "buyer")).toBe(false);
   });
 });

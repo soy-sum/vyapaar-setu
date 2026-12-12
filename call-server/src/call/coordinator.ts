@@ -71,6 +71,13 @@ export interface CoordinatorState {
   languagePrompt: "languageCheck" | "languageChoices";
   /** A buyer whose language is confirmed: no language check, a one-line AI note with consent (SPEC 14.4). */
   returning: boolean;
+  /**
+   * Words said out of turn (12 Dec): while Setu waits on the other side, or translates or speaks
+   * to someone else. Kept per leg, in order, and taken as that leg's next turn once the call is free.
+   */
+  queued: { leg: Leg; text: string }[];
+  /** Who was told "one moment" while Setu waits on the other side (said once per wait). */
+  waitTold: Leg | null;
   /** null until the buyer answers the consent question. */
   consent: boolean | null;
   nextId: number;
@@ -114,7 +121,7 @@ export const other = (leg: Leg): Leg => (leg === "seller" ? "buyer" : "seller");
 export function initialState(buyerLanguage: LanguageCode = "bn-IN", returning = false): CoordinatorState {
   return {
     phase: "idle", turn: null, playing: [], connected: [], endReason: null, pendingEnd: null, expect: null,
-    buyerLanguage, choices: languageChoices(buyerLanguage), tries: 0, languagePrompt: "languageCheck", consent: null, returning, nextId: 1,
+    buyerLanguage, choices: languageChoices(buyerLanguage), tries: 0, languagePrompt: "languageCheck", consent: null, returning, queued: [], waitTold: null, nextId: 1,
   };
 }
 
@@ -123,6 +130,16 @@ const LIVE: Phase[] = ["buyer_language", "buyer_consent", "buyer_opening", "list
 const OPENING: Phase[] = ["buyer_language", "buyer_consent"];
 
 const playingOn = (state: CoordinatorState, leg: Leg) => state.playing.some((name) => name.startsWith(`${leg}-`));
+
+/**
+ * Whether a leg's words, though not its turn, are still heard and kept for later (12 Dec): during
+ * a turn or while Setu waits on the other side, as long as nothing is playing to that leg (so
+ * Setu never hears its own voice).
+ */
+export function mayQueue(state: CoordinatorState, leg: Leg): boolean {
+  if (!["listening", "interpreting", "speaking"].includes(state.phase)) return false;
+  return !playingOn(state, leg);
+}
 
 /** Whether a leg's voice is being listened to now; otherwise its recogniser hears silence. */
 export function isOpen(state: CoordinatorState, leg: Leg): boolean {
@@ -133,7 +150,7 @@ export function isOpen(state: CoordinatorState, leg: Leg): boolean {
 }
 
 export function step(state: CoordinatorState, event: CoordinatorEvent): { state: CoordinatorState; actions: Action[] } {
-  const s: CoordinatorState = { ...state, playing: [...state.playing], connected: [...state.connected] };
+  const s: CoordinatorState = { ...state, playing: [...state.playing], connected: [...state.connected], queued: [...state.queued] };
   const actions: Action[] = [];
   const mark = (leg: Leg, what: string) => {
     const name = `${leg}-${what}-${s.nextId++}`;
@@ -141,6 +158,31 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
     return name;
   };
   const say = (leg: Leg, phrase: PhraseKey) => actions.push({ type: "say", leg, phrase, mark: mark(leg, phrase) });
+  /** A leg takes the floor: its words are interpreted (a key or unclear speech is answered at once). */
+  const startTurn = (leg: Leg, text: string, digit?: string, unclear?: boolean) => {
+    const turn: Turn = { id: s.nextId++, speaker: leg, text, ...(digit ? { digit } : {}) };
+    s.phase = "interpreting";
+    s.turn = turn;
+    s.expect = null;
+    s.waitTold = null;
+    if (!digit && !unclear) {
+      actions.push({ type: "chime", leg });
+      say(leg, "filler");
+    }
+    actions.push({ type: "interpret", turn });
+  };
+  /**
+   * The call is free again: the oldest words kept from out of turn go next, all of that side's
+   * kept words together. While Setu waits on one side, only that side's may go.
+   */
+  const takeQueued = () => {
+    if (s.phase !== "listening" || s.queued.length === 0) return;
+    const leg = s.expect ?? s.queued[0].leg;
+    const mine = s.queued.filter((q) => q.leg === leg);
+    if (mine.length === 0) return;
+    s.queued = s.queued.filter((q) => q.leg !== leg);
+    startTurn(leg, mine.map((q) => q.text).join(" "));
+  };
   const end = (reason: EndReason) => {
     s.phase = "ended";
     s.endReason = reason;
@@ -263,20 +305,23 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
         }
         break;
       }
-      // First final transcript wins the floor; anything else is ignored until playback ends.
-      if (s.phase !== "listening" || (!event.text.trim() && !event.digit && !event.unclear)) break;
-      // After a question, only the person asked may answer.
-      if (s.expect && event.leg !== s.expect) break;
-      const turn: Turn = { id: s.nextId++, speaker: event.leg, text: event.text.trim(), ...(event.digit ? { digit: event.digit } : {}) };
-      s.phase = "interpreting";
-      s.turn = turn;
-      s.expect = null;
-      // A key press or unclear speech needs no "passing it on": it is answered at once.
-      if (!event.digit && !event.unclear) {
-        actions.push({ type: "chime", leg: event.leg });
-        say(event.leg, "filler");
+      const spoken = event.text.trim();
+      // Out of turn (12 Dec): words said while it is not this side's turn are kept, not dropped,
+      // and taken as its next turn. If Setu is waiting on the other side, this side hears once
+      // that its words will follow.
+      const outOfTurn = s.phase !== "listening" || (s.expect !== null && event.leg !== s.expect);
+      if (outOfTurn) {
+        if (spoken && !event.digit && ["listening", "interpreting", "speaking"].includes(s.phase)) {
+          s.queued.push({ leg: event.leg, text: spoken });
+          if (s.phase === "listening" && s.expect && s.waitTold !== event.leg) {
+            s.waitTold = event.leg;
+            say(event.leg, "waitTurn");
+          }
+        }
+        break;
       }
-      actions.push({ type: "interpret", turn });
+      if (!spoken && !event.digit && !event.unclear) break;
+      startTurn(event.leg, spoken, event.digit, event.unclear);
       break;
     }
 
@@ -332,6 +377,7 @@ export function step(state: CoordinatorState, event: CoordinatorEvent): { state:
       } else if (s.phase === "speaking" || s.phase === "buyer_opening") {
         s.phase = "listening";
         s.turn = null;
+        takeQueued();
       } else if (s.phase === "ending") {
         end(s.pendingEnd ?? "seller_hung_up");
       }

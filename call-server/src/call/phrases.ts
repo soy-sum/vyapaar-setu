@@ -6,7 +6,7 @@
 import type { LanguageCode } from "@/lib/languages";
 
 export type PhraseKey =
-  | "callingBuyer" | "buyerAnswered" | "languageCheck" | "languageChoices" | "consent" | "returningConsent" | "consentDeclined" | "buyerDeclined"
+  | "callingBuyer" | "buyerAnswered" | "languageCheck" | "languageChoices" | "consent" | "returningConsent" | "waitTurn" | "consentDeclined" | "buyerDeclined"
   | "buyerJoined" | "buyerHello" | "filler" | "stillWorking" | "repeat" | "keypadHint" | "buyerNoAnswer" | "buyerBusy" | "lineDropped" | "goodbye";
 
 export interface PhraseNames {
@@ -34,6 +34,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     languageCheck: "नमस्ते {buyer} जी। मैं सेतु हूँ, एक AI अनुवादक। {seller} जी आपसे बिज़नेस की बात करना चाहते हैं। क्या हम हिंदी में बात करें? हाँ या ना बोलिए, या {options}।",
     languageChoices: "कौन सी भाषा? भाषा का नाम बोलिए, या {options}।",
     consent: "यह कॉल AI अनुवाद की मदद से हो रही है, और डील की बातें नोट की जाएँगी। क्या आप सहमत हैं? हाँ या ना बोलिए, या 1 या 2 दबाइए।",
+    waitTurn: "एक पल, {other} अभी सेतु को जवाब दे रहे हैं। आपकी बात उसके तुरंत बाद पहुँचा दी जाएगी।",
     returningConsent: "नमस्ते {buyer} जी, सेतु फिर से। {seller} जी आपसे बात करना चाहते हैं। यह कॉल AI अनुवाद से होगी, ठीक है? हाँ या ना बोलिए, या 1 या 2 दबाइए।",
     consentDeclined: "कोई बात नहीं। समय देने के लिए धन्यवाद। नमस्ते।",
     buyerDeclined: "{buyer} जी ने AI अनुवाद वाली कॉल से मना कर दिया। कॉल यहीं ख़त्म करते हैं। धन्यवाद।",
@@ -54,6 +55,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     languageCheck: "নমস্কার {buyer}। আমি সেতু, একজন AI অনুবাদক। {seller} আপনার সঙ্গে ব্যবসার কথা বলতে চান। আমরা কি বাংলায় কথা বলব? হ্যাঁ বা না বলুন, অথবা {options}।",
     languageChoices: "কোন ভাষায়? ভাষার নাম বলুন, অথবা {options}।",
     consent: "এই কলটি AI অনুবাদের সাহায্যে হচ্ছে, আর ডিলের কথাগুলো নোট করা হবে। আপনি কি রাজি? হ্যাঁ বা না বলুন, অথবা 1 বা 2 টিপুন।",
+    waitTurn: "এক মুহূর্ত, {other} এখন সেতুকে উত্তর দিচ্ছেন। আপনার কথা তার পরেই পৌঁছে দেওয়া হবে।",
     returningConsent: "নমস্কার {buyer}, আবার সেতু বলছি। {seller} আপনার সঙ্গে কথা বলতে চান। কলটা AI অনুবাদে হবে, ঠিক আছে? হ্যাঁ বা না বলুন, অথবা 1 বা 2 টিপুন।",
     consentDeclined: "ঠিক আছে। সময় দেওয়ার জন্য ধন্যবাদ। নমস্কার।",
     buyerDeclined: "{buyer} AI অনুবাদের কলে রাজি হননি। কলটা এখানেই শেষ করছি। ধন্যবাদ।",
@@ -74,6 +76,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     languageCheck: "Hello {buyer}. I am Setu, an AI interpreter. {seller} would like to discuss business with you. Shall we speak in English? Say yes or no, or {options}.",
     languageChoices: "Which language? Say its name, or {options}.",
     consent: "This call is assisted by AI that translates, and the deal terms will be noted. Do you agree? Say yes or no, or press 1 or 2.",
+    waitTurn: "One moment, {other} is answering Setu. Your words will be passed on right after.",
     returningConsent: "Hello {buyer}, it's Setu again. {seller} would like to talk with you. The call is translated by AI. Is that OK? Say yes or no, or press 1 or 2.",
     consentDeclined: "No problem. Thank you for your time. Goodbye.",
     buyerDeclined: "{buyer} declined a call with AI translation. We will end the call here. Thank you.",
@@ -94,6 +97,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     languageCheck: "नमस्कार {buyer} जी. मी सेतु, एक AI अनुवादक. {seller} जींना तुमच्याशी व्यवसायाबद्दल बोलायचे आहे. आपण मराठीत बोलूया का? होय किंवा नाही म्हणा, किंवा {options}.",
     languageChoices: "कोणती भाषा? भाषेचे नाव सांगा, किंवा {options}.",
     consent: "हा कॉल AI भाषांतराच्या मदतीने होत आहे, आणि व्यवहाराच्या अटी नोंदवल्या जातील. तुम्ही सहमत आहात का? होय किंवा नाही म्हणा, किंवा 1 किंवा 2 दाबा.",
+    waitTurn: "एक क्षण, {other} आता सेतुला उत्तर देत आहेत. तुमचे बोलणे त्यानंतर लगेच पोहोचवले जाईल.",
     returningConsent: "नमस्कार {buyer} जी, पुन्हा सेतु. {seller} जींना तुमच्याशी बोलायचे आहे. हा कॉल AI भाषांतराने होईल, चालेल का? होय किंवा नाही म्हणा, किंवा 1 किंवा 2 दाबा.",
     consentDeclined: "हरकत नाही. वेळ दिल्याबद्दल धन्यवाद. नमस्कार.",
     buyerDeclined: "{buyer} जींनी AI भाषांतराच्या कॉलला नकार दिला. कॉल इथेच संपवत आहोत. धन्यवाद.",
@@ -114,6 +118,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     languageCheck: "ਸਤ ਸ੍ਰੀ ਅਕਾਲ {buyer} ਜੀ। ਮੈਂ ਸੇਤੂ ਹਾਂ, ਇੱਕ AI ਅਨੁਵਾਦਕ। {seller} ਜੀ ਤੁਹਾਡੇ ਨਾਲ ਕਾਰੋਬਾਰ ਦੀ ਗੱਲ ਕਰਨਾ ਚਾਹੁੰਦੇ ਹਨ। ਕੀ ਅਸੀਂ ਪੰਜਾਬੀ ਵਿੱਚ ਗੱਲ ਕਰੀਏ? ਹਾਂ ਜਾਂ ਨਾ ਬੋਲੋ, ਜਾਂ {options}।",
     languageChoices: "ਕਿਹੜੀ ਭਾਸ਼ਾ? ਭਾਸ਼ਾ ਦਾ ਨਾਂ ਬੋਲੋ, ਜਾਂ {options}।",
     consent: "ਇਹ ਕਾਲ AI ਅਨੁਵਾਦ ਦੀ ਮਦਦ ਨਾਲ ਹੋ ਰਹੀ ਹੈ, ਅਤੇ ਡੀਲ ਦੀਆਂ ਸ਼ਰਤਾਂ ਨੋਟ ਕੀਤੀਆਂ ਜਾਣਗੀਆਂ। ਕੀ ਤੁਸੀਂ ਸਹਿਮਤ ਹੋ? ਹਾਂ ਜਾਂ ਨਾ ਬੋਲੋ, ਜਾਂ 1 ਜਾਂ 2 ਦਬਾਓ।",
+    waitTurn: "ਇੱਕ ਪਲ, {other} ਹੁਣ ਸੇਤੂ ਨੂੰ ਜਵਾਬ ਦੇ ਰਹੇ ਹਨ। ਤੁਹਾਡੀ ਗੱਲ ਉਸ ਤੋਂ ਤੁਰੰਤ ਬਾਅਦ ਪਹੁੰਚਾ ਦਿੱਤੀ ਜਾਵੇਗੀ।",
     returningConsent: "ਸਤ ਸ੍ਰੀ ਅਕਾਲ {buyer} ਜੀ, ਫਿਰ ਤੋਂ ਸੇਤੂ। {seller} ਜੀ ਤੁਹਾਡੇ ਨਾਲ ਗੱਲ ਕਰਨਾ ਚਾਹੁੰਦੇ ਹਨ। ਇਹ ਕਾਲ AI ਅਨੁਵਾਦ ਨਾਲ ਹੋਵੇਗੀ, ਠੀਕ ਹੈ? ਹਾਂ ਜਾਂ ਨਾ ਬੋਲੋ, ਜਾਂ 1 ਜਾਂ 2 ਦਬਾਓ।",
     consentDeclined: "ਕੋਈ ਗੱਲ ਨਹੀਂ। ਸਮਾਂ ਦੇਣ ਲਈ ਧੰਨਵਾਦ। ਸਤ ਸ੍ਰੀ ਅਕਾਲ।",
     buyerDeclined: "{buyer} ਜੀ ਨੇ AI ਅਨੁਵਾਦ ਵਾਲੀ ਕਾਲ ਤੋਂ ਮਨ੍ਹਾ ਕਰ ਦਿੱਤਾ। ਕਾਲ ਇੱਥੇ ਹੀ ਖ਼ਤਮ ਕਰਦੇ ਹਾਂ। ਧੰਨਵਾਦ।",
@@ -134,6 +139,7 @@ const PHRASES: Record<LanguageCode, Record<PhraseKey, string>> = {
     languageCheck: "ನಮಸ್ಕಾರ {buyer} ಅವರೇ. ನಾನು ಸೇತು, ಒಬ್ಬ AI ಅನುವಾದಕ. {seller} ಅವರು ನಿಮ್ಮೊಂದಿಗೆ ವ್ಯಾಪಾರದ ಬಗ್ಗೆ ಮಾತನಾಡಲು ಬಯಸುತ್ತಾರೆ. ನಾವು ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡೋಣವೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಎನ್ನಿ, ಅಥವಾ {options}.",
     languageChoices: "ಯಾವ ಭಾಷೆ? ಭಾಷೆಯ ಹೆಸರು ಹೇಳಿ, ಅಥವಾ {options}.",
     consent: "ಈ ಕರೆ AI ಅನುವಾದದ ಸಹಾಯದಿಂದ ನಡೆಯುತ್ತಿದೆ, ಮತ್ತು ವ್ಯವಹಾರದ ಷರತ್ತುಗಳನ್ನು ದಾಖಲಿಸಲಾಗುತ್ತದೆ. ನೀವು ಒಪ್ಪುತ್ತೀರಾ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಎನ್ನಿ, ಅಥವಾ 1 ಅಥವಾ 2 ಒತ್ತಿ.",
+    waitTurn: "ಒಂದು ಕ್ಷಣ, {other} ಈಗ ಸೇತುವಿಗೆ ಉತ್ತರಿಸುತ್ತಿದ್ದಾರೆ. ನಿಮ್ಮ ಮಾತನ್ನು ಅದರ ನಂತರ ತಕ್ಷಣ ತಲುಪಿಸಲಾಗುತ್ತದೆ.",
     returningConsent: "ನಮಸ್ಕಾರ {buyer} ಅವರೇ, ಮತ್ತೆ ಸೇತು. {seller} ಅವರು ನಿಮ್ಮೊಂದಿಗೆ ಮಾತನಾಡಲು ಬಯಸುತ್ತಾರೆ. ಈ ಕರೆ AI ಅನುವಾದದಲ್ಲಿ ನಡೆಯುತ್ತದೆ, ಸರಿಯೇ? ಹೌದು ಅಥವಾ ಇಲ್ಲ ಎನ್ನಿ, ಅಥವಾ 1 ಅಥವಾ 2 ಒತ್ತಿ.",
     consentDeclined: "ಪರವಾಗಿಲ್ಲ. ಸಮಯ ನೀಡಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದಗಳು. ನಮಸ್ಕಾರ.",
     buyerDeclined: "{buyer} ಅವರು AI ಅನುವಾದದ ಕರೆಯನ್ನು ನಿರಾಕರಿಸಿದರು. ಕರೆಯನ್ನು ಇಲ್ಲಿಗೆ ಮುಗಿಸುತ್ತಿದ್ದೇವೆ. ಧನ್ಯವಾದಗಳು.",
@@ -181,6 +187,6 @@ export function optionsText(listener: LanguageCode, choices: LanguageCode[]): st
 
 /** Which phrases each side can hear, so a session prepares only those. */
 export const PHRASES_FOR = {
-  seller: ["callingBuyer", "buyerAnswered", "buyerJoined", "buyerDeclined", "filler", "stillWorking", "repeat", "keypadHint", "buyerNoAnswer", "buyerBusy", "lineDropped", "goodbye"],
-  buyer: ["languageCheck", "languageChoices", "consent", "returningConsent", "consentDeclined", "buyerHello", "filler", "stillWorking", "repeat", "keypadHint", "lineDropped", "goodbye"],
+  seller: ["callingBuyer", "buyerAnswered", "buyerJoined", "buyerDeclined", "filler", "stillWorking", "repeat", "keypadHint", "buyerNoAnswer", "buyerBusy", "lineDropped", "goodbye", "waitTurn"],
+  buyer: ["languageCheck", "languageChoices", "consent", "returningConsent", "consentDeclined", "buyerHello", "filler", "stillWorking", "repeat", "keypadHint", "lineDropped", "goodbye", "waitTurn"],
 } as const satisfies Record<"seller" | "buyer", readonly PhraseKey[]>;

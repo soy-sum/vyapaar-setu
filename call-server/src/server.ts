@@ -247,6 +247,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
     }
     res.writeHead(200, { "Content-Type": "text/xml" });
     res.end("<Response></Response>");
+    log.info("whatsapp message in", { provider: "twilio", from: maskPhone((fields.From ?? "").replace(/^whatsapp:/, "")) });
     const db = database();
     if (!db || !fields.From || !fields.Body) return;
     // Twilio retries a webhook it thinks failed: each MessageSid is handled once.

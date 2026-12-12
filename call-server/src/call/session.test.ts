@@ -272,13 +272,15 @@ describe("a full deal on the phone", () => {
     expect(env.speech.heard.seller.at(-1)).toBe("[hi-IN] ৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
   });
 
-  it("while a turn is being handled, the other line feeds silence to its recogniser", async () => {
+  it("while a turn is being handled, the other line is still heard (to keep its words), but never while Setu speaks to it", async () => {
     const env = setup(DEAL, { extract: () => new Promise(() => {}) });
     await connect(env);
     env.speech.listeners[SELLER.language].onFinal("पहला");
     env.session.audio("buyer", Int16Array.from([9000, -9000, 9000, -9000]));
-    const sent = env.speech.listeners[BUYER.language].sent.at(-1)!;
-    expect([...base64ToPcm(sent.toString("base64"))]).toEqual([0, 0, 0, 0]);
+    expect([...base64ToPcm(env.speech.listeners[BUYER.language].sent.at(-1)!.toString("base64"))]).toEqual([9000, -9000, 9000, -9000]);
+    // The seller hears the filler now: her line feeds silence until it has played.
+    env.session.audio("seller", Int16Array.from([9000, -9000, 9000, -9000]));
+    expect([...base64ToPcm(env.speech.listeners[SELLER.language].sent.at(-1)!.toString("base64"))]).toEqual([0, 0, 0, 0]);
   });
 });
 
@@ -675,5 +677,24 @@ describe("the seller's Confirm counts once per read-back (12 Dec)", () => {
     expect(session.confirmBySeller(card.version)).toBe("ALREADY_CONFIRMED");
     await tick(20);
     expect(session.live().card.readBack).toEqual({ seller: true, buyer: null });
+  });
+});
+
+describe("the buyer speaking out of turn (12 Dec)", () => {
+  it("is told to wait in Bengali, and his words reach the seller right after her answer", async () => {
+    const env = setup({ ...DEAL, "দামটা একটু বেশি।": { intent: "smalltalk" } });
+    await connect(env);
+    await say(env, "buyer", "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    const asked = await say(env, "seller", "रेट चौदह सौ अस्सी।");
+    expect(asked.seller.at(-1)).toMatch(/प्रति बॉक्स या प्रति किलो/);
+    // Setu waits on the seller; the buyer speaks anyway.
+    const told = await say(env, "buyer", "দামটা একটু বেশি।");
+    expect(told.buyer).toEqual(["এক মুহূর্ত, Soumya এখন সেতুকে উত্তর দিচ্ছেন। আপনার কথা তার পরেই পৌঁছে দেওয়া হবে।"]);
+    expect(told.seller).toEqual([]);
+    // The seller answers; the buyer hears the settled offer, then the seller hears what he said.
+    const after = await say(env, "seller", "प्रति बॉक्स।");
+    await tick(30);
+    expect(after.buyer.join(" ")).toMatch(/1,480/);
+    expect(env.speech.heard.seller.at(-1)).toBe("[hi-IN] দামটা একটু বেশি।");
   });
 });
