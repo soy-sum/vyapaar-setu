@@ -11,6 +11,11 @@ export interface LlmConfig {
   provider: LlmProviderName;
   apiKey: string;
   model: string;
+  /**
+   * For OpenAI-compatible APIs (Groq, Cerebras), set only by the call server from its own named
+   * settings. The web app never sets it, so a browser key only ever goes to its own provider.
+   */
+  baseUrl?: string;
 }
 
 /** Used when a model takes no schema, so it still knows the shape. */
@@ -36,7 +41,7 @@ async function gemini({ apiKey, model }: LlmConfig, prompt: string): Promise<str
   return (result?.candidates?.[0]?.content?.parts ?? []).map((part) => (part.thought ? "" : (part.text ?? ""))).join("");
 }
 
-async function openai({ apiKey, model }: LlmConfig, prompt: string): Promise<string> {
+async function openai({ apiKey, model, baseUrl }: LlmConfig, prompt: string): Promise<string> {
   const body = (system: string, extra: object) => ({
     model,
     messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
@@ -47,7 +52,7 @@ async function openai({ apiKey, model }: LlmConfig, prompt: string): Promise<str
   };
   const result = (await postWithFallback(
     `openai:${model}`,
-    "https://api.openai.com/v1/chat/completions",
+    `${baseUrl ?? "https://api.openai.com/v1"}/chat/completions`,
     { Authorization: `Bearer ${apiKey}` },
     [
       body(SYSTEM_PROMPT, { ...schema, temperature: 0 }),

@@ -10,17 +10,15 @@ import { createDeal, processTurn } from "@/lib/deal/engine";
 import { inScript } from "@/lib/deal/ground";
 import type { Action, DealState, Extraction, Party } from "@/lib/deal/types";
 import { LlmProvider } from "@/lib/providers/llm";
+import { parseModel } from "../src/call/race.js";
 import { BENCH_TURNS, type BenchTurn, type ExpectedItem } from "../bench/turns.js";
 import { loadEnvFile, setting } from "../src/config.js";
 import { silentLog } from "../src/log.js";
 import { SarvamTtsStream } from "../src/sarvam/tts.js";
 
 loadEnvFile();
-const key = setting("GEMINI_API_KEY");
-if (!key) {
-  console.error("GEMINI_API_KEY is not set in call-server/.env");
-  process.exit(1);
-}
+// Each model uses its own provider's key (gemini-…, groq:…, cerebras:…, openai:…, anthropic:…).
+const KEY_FOR: Record<string, string> = { gemini: "GEMINI_API_KEY", anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY" };
 const args = process.argv.slice(2);
 const rounds = Number(args[0]) || 2;
 const MODELS = args.slice(1).length ? args.slice(1) : ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-flash-lite-latest", "gemini-2.5-flash"];
@@ -93,7 +91,16 @@ const pct = (values: number[], p: number) => {
 
 async function main() {
   const ctx = contexts(BENCH_TURNS);
-  const providers = new Map(MODELS.map((model) => [model, new LlmProvider({ provider: "gemini", apiKey: key!, model })]));
+  const providers = new Map(MODELS.map((spec) => {
+    const choice = parseModel(spec);
+    const keyName = choice.keyName ?? KEY_FOR[choice.provider];
+    const apiKey = setting(keyName);
+    if (!apiKey) {
+      console.error(`${keyName} is not set in call-server/.env (needed for ${spec})`);
+      process.exit(1);
+    }
+    return [spec, new LlmProvider({ provider: choice.provider, apiKey, model: choice.model, ...(choice.baseUrl ? { baseUrl: choice.baseUrl } : {}) })];
+  }));
 
   // One untimed call per model: the provider learns which request shape the model accepts.
   for (const model of MODELS) {

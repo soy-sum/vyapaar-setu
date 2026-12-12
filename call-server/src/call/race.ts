@@ -1,6 +1,7 @@
-// Default + backup interpreter (SPEC-phone-calls 14.9). The default model is asked first; if it
-// has not answered after 2.5 s (or fails), the backup is asked too, and the first valid answer
-// is used. "Valid" = the prototype's LlmProvider returned it, which means it parsed and passed
+// Default + backup interpreter (SPEC-phone-calls 14.9). Since 12 Dec both are asked at once
+// (backupAfterMs 0) and the first valid answer is used: on the M6.0 benchmark this took the
+// slow turn (p90) from 5.5 s to about 4.3 s, for twice the model calls. With a delay set, the
+// backup is asked only when the default is slow or fails. "Valid" = the prototype's LlmProvider returned it, which means it parsed and passed
 // the number and script checks; an answer that fails them throws, and the race waits for the
 // other. The trust layer is unchanged: the winner still goes through the deal engine.
 
@@ -14,7 +15,19 @@ import type { Interpreter } from "./deal-desk.js";
 export interface ModelChoice {
   provider: LlmProviderName;
   model: string;
+  /** OpenAI-compatible hosts (Groq, Cerebras): their address and the setting that holds their key. */
+  baseUrl?: string;
+  keyName?: string;
 }
+
+/**
+ * Fast hosts that speak OpenAI's API (12 Dec, for the latency work). Named explicitly in the
+ * model setting, e.g. "groq:openai/gpt-oss-20b": a key is never sent to a host on a guess.
+ */
+export const COMPATIBLE: Record<string, { baseUrl: string; keyName: string }> = {
+  groq: { baseUrl: "https://api.groq.com/openai/v1", keyName: "GROQ_API_KEY" },
+  cerebras: { baseUrl: "https://api.cerebras.ai/v1", keyName: "CEREBRAS_API_KEY" },
+};
 
 export interface Answer {
   model: string;
@@ -25,23 +38,31 @@ export interface Answer {
 
 const KEY_FOR: Record<LlmProviderName, string> = { gemini: "GEMINI_API_KEY", anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY" };
 
-/** "gemini-2.5-flash-lite" (Gemini), or "anthropic:claude-haiku-5-5", "openai:<model>". */
+/** "gemini-2.5-flash-lite" (Gemini), or "anthropic:claude-haiku-5-5", "openai:<model>", "groq:<model>", "cerebras:<model>". */
 export function parseModel(spec: string): ModelChoice {
   const [first, ...rest] = spec.trim().split(":");
   if (rest.length > 0 && (first === "gemini" || first === "anthropic" || first === "openai")) return { provider: first, model: rest.join(":") };
+  if (rest.length > 0 && COMPATIBLE[first]) return { provider: "openai", model: rest.join(":"), ...COMPATIBLE[first] };
   return { provider: "gemini", model: spec.trim() };
 }
 
 /** Each model with the key of its own provider; a missing key is named, never guessed. */
 export function modelsFromEnv(env: NodeJS.ProcessEnv): { primary: ModelChoice & { apiKey: string }; backup: (ModelChoice & { apiKey: string }) | null } {
   const withKey = (choice: ModelChoice) => {
-    const apiKey = setting(KEY_FOR[choice.provider], env);
-    if (!apiKey) throw new KeyNotSetError([KEY_FOR[choice.provider]]);
+    const keyName = choice.keyName ?? KEY_FOR[choice.provider];
+    const apiKey = setting(keyName, env);
+    if (!apiKey) throw new KeyNotSetError([keyName]);
     return { ...choice, apiKey };
   };
   const primary = withKey(parseModel(setting("INTERPRETER_MODEL", env) ?? setting("GEMINI_MODEL", env) ?? "gemini-3.5-flash-lite"));
   const backupSpec = setting("INTERPRETER_BACKUP_MODEL", env);
   return { primary, backup: backupSpec ? withKey(parseModel(backupSpec)) : null };
+}
+
+/** INTERPRETER_BACKUP_AFTER_MS: unset or 0 = both at once; otherwise the delay in ms. Never NaN. */
+export function backupAfterMs(value: string | undefined): number {
+  const ms = Number(value ?? 0);
+  return Number.isFinite(ms) && ms > 0 ? Math.round(ms) : 0;
 }
 
 export class RacingInterpreter implements Interpreter {
@@ -51,7 +72,7 @@ export class RacingInterpreter implements Interpreter {
     private readonly primary: { name: string; interpreter: Interpreter },
     private readonly backup: { name: string; interpreter: Interpreter } | null,
     private readonly log: Log,
-    private readonly backupAfterMs = 2500,
+    private readonly backupAfterMs = 0,
   ) {}
 
   /** Which model answered the last turn, and how fast. */
@@ -66,7 +87,8 @@ export class RacingInterpreter implements Interpreter {
       let running = 0;
       let backupStarted = false;
       let lastError: unknown = new Error("NO_ANSWER");
-      const timer = setTimeout(() => startBackup("slow"), this.backupAfterMs);
+      // 0: no timer; the backup is asked right after the default, below.
+      const timer = this.backupAfterMs > 0 ? setTimeout(() => startBackup("slow"), this.backupAfterMs) : undefined;
 
       const run = (contender: { name: string; interpreter: Interpreter }) => {
         running++;
@@ -95,14 +117,15 @@ export class RacingInterpreter implements Interpreter {
         );
       };
 
-      const startBackup = (why: "slow" | "error") => {
+      const startBackup = (why: "slow" | "error" | "both") => {
         if (settled || backupStarted || !this.backup) return;
         backupStarted = true;
-        this.log.info("interpreter backup started", { why, afterMs: Date.now() - began, model: this.backup.name });
+        if (why !== "both") this.log.info("interpreter backup started", { why, afterMs: Date.now() - began, model: this.backup.name });
         run(this.backup);
       };
 
       run(this.primary);
+      if (this.backupAfterMs <= 0) startBackup("both");
     });
   }
 }

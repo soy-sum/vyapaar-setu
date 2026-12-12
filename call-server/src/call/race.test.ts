@@ -3,7 +3,7 @@ import type { Extraction } from "@/lib/deal/types";
 import type { ExtractInput } from "@/lib/providers/types";
 import { silentLog } from "../log.js";
 import type { Interpreter } from "./deal-desk.js";
-import { modelsFromEnv, parseModel, RacingInterpreter } from "./race.js";
+import { backupAfterMs, modelsFromEnv, parseModel, RacingInterpreter } from "./race.js";
 
 const INPUT: ExtractInput = { text: "हाँ", party: "seller", from: "hi-IN", to: "bn-IN", context: "" };
 const answer = (translation: string) => ({ translation }) as Extraction;
@@ -78,5 +78,27 @@ describe("models from .env", () => {
   it("names the missing key for a provider instead of guessing", () => {
     expect(() => modelsFromEnv({ GEMINI_API_KEY: "g", INTERPRETER_BACKUP_MODEL: "anthropic:claude-haiku-5-5" })).toThrow(/ANTHROPIC_API_KEY/);
     expect(() => modelsFromEnv({})).toThrow(/GEMINI_API_KEY/);
+  });
+
+  it("by default asks both at once; the first valid answer wins and the other is not awaited", async () => {
+    const primary = model(80, "ok", "A");
+    const backup = model(10, "ok", "B");
+    const r = race(primary, backup, 0);
+    expect((await r.extract(INPUT)).translation).toBe("B");
+    expect([primary.calls, backup.calls]).toEqual([1, 1]);
+    expect(r.lastAnswer()).toMatchObject({ model: "backup", raced: true });
+    const alone = race(model(5, "ok", "A"), null, 0);
+    expect((await alone.extract(INPUT)).translation).toBe("A");
+  });
+
+  it("the delay setting: unset, 0 or nonsense means both at once; a number waits", () => {
+    expect([backupAfterMs(undefined), backupAfterMs("0"), backupAfterMs("abc"), backupAfterMs("-5"), backupAfterMs("1500")]).toEqual([0, 0, 0, 0, 1500]);
+  });
+
+  it("Groq and Cerebras only when named, each with its own key and address", () => {
+    expect(parseModel("groq:openai/gpt-oss-20b")).toEqual({ provider: "openai", model: "openai/gpt-oss-20b", baseUrl: "https://api.groq.com/openai/v1", keyName: "GROQ_API_KEY" });
+    expect(parseModel("cerebras:llama-4-scout")).toMatchObject({ baseUrl: "https://api.cerebras.ai/v1", keyName: "CEREBRAS_API_KEY" });
+    expect(() => modelsFromEnv({ INTERPRETER_MODEL: "groq:x", OPENAI_API_KEY: "sk-test" })).toThrow(/GROQ_API_KEY/);
+    expect(modelsFromEnv({ INTERPRETER_MODEL: "groq:x", GROQ_API_KEY: "gsk_test" }).primary).toMatchObject({ apiKey: "gsk_test", baseUrl: "https://api.groq.com/openai/v1" });
   });
 });

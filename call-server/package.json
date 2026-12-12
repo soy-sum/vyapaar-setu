@@ -17,6 +17,7 @@
   "type": "module",
   "dependencies": {
     "pdfkit": "^0.17.2",
+    "undici": "^7.30.5",
     "ws": "^8.23.1"
   },
   "devDependencies": {

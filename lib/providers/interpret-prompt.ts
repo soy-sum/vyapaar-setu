@@ -21,11 +21,14 @@ const object = (properties: Record<string, object>) => ({
 });
 const choice = (values: readonly string[]) => ({ type: "string", enum: [...values] });
 
-/** SPEC 5.2, in the subset of JSON Schema that all three LLM providers accept. */
+/**
+ * SPEC 5.2, in the subset of JSON Schema that all three LLM providers accept. Only what is used:
+ * the English translation and free notes were dropped on 12 Dec (a model's time grows with what
+ * it writes, and nothing read them). They stay in the Extraction type, empty.
+ */
 export const EXTRACTION_SCHEMA = object({
   transcript_clean: { type: "string" },
   translation: { type: "string" },
-  translation_english: { type: "string" },
   intent: choice(INTENTS),
   items: {
     type: "array",
@@ -48,7 +51,6 @@ export const EXTRACTION_SCHEMA = object({
     delivery_place: nullable({ type: "string" }),
   }),
   llm_confidence: { type: "number" },
-  notes: { type: "string" },
 });
 
 export const SYSTEM_PROMPT = `You interpret one spoken turn of a phone negotiation between an Indian welding-electrode seller and a buyer who speak different languages. You return the translation and a record of exactly what was said about the deal. Reply with one JSON object and nothing else.
@@ -64,12 +66,12 @@ Numbers
 - Convert spoken Indian numbers in any language to digits: pandrah sau = 1500, chaudah sau pachaas = 1450, dhai hazaar = 2500, sava lakh = 125000, sava do lakh = 225000, tees din = 30 days.
 - Bengali hundreds: পনেরোশো = 1500, চোদ্দশো পঞ্চাশ = 1450, তেরোশো আশি = 1380, এক হাজার চারশো = 1400.
 - raw_number_text holds the exact words spoken for that item's numbers.
-- If you are not sure which number was said, set it to null, lower llm_confidence and say why in notes.
+- If you are not sure which number was said, set it to null and lower llm_confidence.
 
 Vocabulary
 - Products: 6013, sixty thirteen, saath sau terah, ষাট তেরো = E6013. 7018, seventy eighteen, sattar sau atharah, সত্তর আঠারো = E7018. Always write the code with its E: E6013, never 6013. Other codes are written as spoken.
 - Sizes: 2.5, dhai, আড়াই = 2.5. 3.15, three fifteen, teen point ek paanch, তিন পয়েন্ট এক পাঁচ = 3.15.
-- Units: peti, dabba, box, বক্স, বাক্স = box. kilo, kg, কেজি, কিলো = kg. Use packet and piece only when those are said. A dozen is not a unit here: put it in notes and leave the unit null.
+- Units: peti, dabba, box, বক্স, বাক্স = box. kilo, kg, কেজি, কিলো = kg. Use packet and piece only when those are said. A dozen is not a unit here: leave the unit null.
 - credit, udhaar, payment time = credit_days. freight, bhada, ভাড়া, transport = freight_paid_by: "I will pay" means the speaker's own side. delivery time = delivery_days. One week is 7 days, one month is 30 days.
 - payment_terms: advance, pehle payment, অগ্রিম, অ্যাডভান্স = advance. payment on delivery, maal milne par, ডেলিভারিতে = on_delivery. credit or udhaar with or without days = credit (put the days in credit_days only if said).
 - gst: GST alag, upar se, extra, plus GST, আলাদা = extra. GST shamil, including GST, inclusive, সহ, মধ্যে = inclusive. Only when GST is talked about.
@@ -78,7 +80,7 @@ Vocabulary
 Translation
 - translation is in the listener's language, in the first person, as the speaker would say it. Same meaning and tone; add, drop and soften nothing.
 - Write every number with the digits 0-9 (₹1,450, 3.15 mm, 30), never in words or other scripts' digits. Keep trade words such as box, kg, credit, GST, freight and mm as the trade uses them.
-- translation_english is the same turn in English. transcript_clean is the speaker's own words, lightly cleaned, in their own script.
+- transcript_clean is the speaker's own words, lightly cleaned, in their own script.
 
 Intent
 - request: asks for products. offer: states a price or term. counter_offer: answers a price or term with a different one. accept: agrees to something. reject: refuses it. question: asks something.

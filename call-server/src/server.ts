@@ -25,7 +25,8 @@ import { CallSession, type Person } from "./call/session.js";
 import { SarvamSpeech, type Speech } from "./call/speech.js";
 import { LlmProvider } from "@/lib/providers/llm";
 import type { Interpreter } from "./call/deal-desk.js";
-import { modelsFromEnv, RacingInterpreter } from "./call/race.js";
+import { backupAfterMs, modelsFromEnv, RacingInterpreter } from "./call/race.js";
+import { warmUp } from "./connections.js";
 import { CallRecorder, dealForCall, loadParties, StartError, type DealContext } from "./calls.js";
 import type { DealSetup } from "./call/deal-desk.js";
 import { ALL_TERM_NAMES, phoneRules } from "@/lib/deal/state";
@@ -294,11 +295,14 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         // as a race: the default model, then the backup if the default is slow or fails.
         const interpreter = options.interpreter ?? (() => {
           const { primary, backup } = modelsFromEnv(env);
+          // The secure connection is set up while the phones ring, not on the first turn.
+          warmUp([primary, ...(backup ? [backup] : [])], log);
           return new RacingInterpreter(
             { name: primary.model, interpreter: new LlmProvider(primary) },
             backup ? { name: backup.model, interpreter: new LlmProvider(backup) } : null,
             log,
-            Number(setting("INTERPRETER_BACKUP_AFTER_MS", env)) || 2500,
+            // 0 (the default) asks both models at once; a number of ms waits that long for the default.
+            backupAfterMs(setting("INTERPRETER_BACKUP_AFTER_MS", env)),
           );
         })();
         const whatsapp = options.whatsapp === undefined ? (whatsAppConfig(env) ? new WhatsApp(whatsAppConfig(env)!, log) : null) : options.whatsapp;
