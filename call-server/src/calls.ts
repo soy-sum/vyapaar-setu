@@ -3,7 +3,7 @@
 // takes the terms and, when both said yes, the status "agreed on call" (SPEC 14.2-14.3).
 
 import { phoneRules } from "@/lib/deal/state";
-import { Db, DEMO_SELLER_ID, floorsFrom, gstRatesFrom, type CallRow, type DealRow } from "@/lib/finale/db";
+import { Db, DEMO_SELLER_ID, engineItemFor, floorsFrom, gstRatesFrom, type CallRow, type DealRow, type Product } from "@/lib/finale/db";
 import { gstType, type GstType } from "@/lib/finale/gst";
 import { lastRatesFrom } from "@/lib/finale/home";
 import type { DealSetup } from "./call/deal-desk.js";
@@ -55,6 +55,19 @@ export interface DealContext {
   gstType: GstType | null;
   /** The last agreed rate to this buyer per catalogue id: seller only, for the card. */
   lastRates?: Record<string, Price>;
+  /** The seller's products Setu can match, offered on the card for an unmatched line. */
+  choices?: { product: string; sizeMm: number; label: string }[];
+}
+
+/** The seller's products as the card offers them for an unmatched line (only ones Setu can match). */
+export function choicesFrom(products: Product[]): { product: string; sizeMm: number; label: string }[] {
+  const seen = new Set<string>();
+  return products.flatMap((product) => {
+    const item = engineItemFor(product);
+    if (!item || seen.has(item.id)) return [];
+    seen.add(item.id);
+    return [{ product: item.grade, sizeMm: item.sizeMm, label: `${item.grade} ${item.sizeMm} mm` }];
+  });
 }
 
 /** Moved to lib/finale/home.ts (the buyer page shows them too). */
@@ -93,7 +106,7 @@ export async function loadParties(db: Db, buyerId: string, sellerId = DEMO_SELLE
       gstRates: gstRatesFrom(products, seller.default_gst_rate ?? 18),
     },
     returningBuyer: buyer.language_confirmed,
-    context: { validityDays: seller.default_validity_days ?? 7, gstType: gstType(seller.state, buyer.state), lastRates: lastRatesFrom(pastDeals) },
+    context: { validityDays: seller.default_validity_days ?? 7, gstType: gstType(seller.state, buyer.state), lastRates: lastRatesFrom(pastDeals), choices: choicesFrom(products) },
   };
 }
 

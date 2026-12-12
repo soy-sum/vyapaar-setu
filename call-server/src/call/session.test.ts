@@ -698,3 +698,31 @@ describe("the buyer speaking out of turn (12 Dec)", () => {
     expect(env.speech.heard.seller.at(-1)).toBe("[hi-IN] দামটা একটু বেশি।");
   });
 });
+
+describe("an unmatched product on a call (13 Dec)", () => {
+  it("is passed on at once; the seller picks it on her card; a second pick is refused", async () => {
+    const { phoneRules } = await import("@/lib/deal/state");
+    const script = { "एडोर एक सौ सोलह रुपये पर केजी।": { items: [item({ product_code: "Ador", price: 116, price_unit: "per_kg" })] } };
+    const phone = new FakePhone();
+    const speech = new FakeSpeech();
+    const session = new CallSession("s1", SELLER, BUYER, {
+      phone, speech, interpreter: new ScriptedInterpreter(script), log: silentLog, interpretTimeoutMs: 50, markGraceMs: 30,
+      dealSetup: { rules: phoneRules({ freightPaidBy: "buyer", deliveryPlace: "Kolkata" }) },
+      cardContext: { choices: [{ product: "E6013", sizeMm: 2.5, label: "E6013 2.5 mm" }] },
+    });
+    phone.session = session;
+    const env = { phone, speech, session };
+    await connect(env);
+    const heard = await say(env, "seller", "एडोर एक सौ सोलह रुपये पर केजी।");
+    expect(heard.buyer).toEqual(["[bn-IN] एडोर एक सौ सोलह रुपये पर केजी।"]);
+    expect(heard.seller.join(" ")).not.toMatch(/कौन सा प्रोडक्ट/);
+    const card = session.live().card;
+    expect(card.items[0]).toMatchObject({ label: "Ador", unmatched: true });
+    expect(card.choices).toEqual([{ product: "E6013", sizeMm: 2.5, label: "E6013 2.5 mm" }]);
+    const lineId = card.items[0].id;
+    expect(session.pickBySeller(lineId, { product: "E6013", sizeMm: 2.5 })).toBeNull();
+    await tick(20);
+    expect(session.live().card.items[0]).toMatchObject({ label: "E6013 2.5 mm", unmatched: false });
+    expect(session.pickBySeller(lineId, { keep: true })).toBe("NOT_UNMATCHED");
+  });
+});

@@ -39,6 +39,13 @@ export interface LineItem {
   id: string;
   product: string | null;
   sizeMm: number | null;
+  /**
+   * Phone calls (13 Dec): the product as said is not one Setu can match (unknown name, or no
+   * size). The call goes on; the seller picks it on her card, or says it at the close.
+   */
+  unmatched?: boolean;
+  /** The seller chose to keep the product as said (not in the catalogue): no size is required. */
+  custom?: boolean;
   quantity: DealField<Quantity>;
   price: DealField<Price>;
 }
@@ -120,7 +127,7 @@ export interface Turn {
 
 // --- Open questions and held turns -------------------------------------------
 
-export type Pending = { id: string; party: Party } & (
+export type Pending = { id: string; party: Party; /** Times Setu has asked it (13 Dec: after two, the words are passed on). */ asks?: number } & (
   | { kind: "price_unit"; lineId: string; item: ExtractedItem }
   | { kind: "implausible_unit"; lineId: string; item: ExtractedItem; suggested: PriceUnit }
   | { kind: "quantity_unit"; lineId: string; item: ExtractedItem }
@@ -144,6 +151,12 @@ export interface DealRules {
   required: TermName[];
   /** Filled in at the read-back when nobody said otherwise, and read back aloud. */
   defaults: { freightPaidBy?: FreightPayer; deliveryPlace?: string };
+  /**
+   * 13 Dec, agreed with the seller: a product or size Setu cannot match does not stop the call;
+   * it waits on the card for her. And a unit still unclear after Setu asked twice is passed on
+   * as said (its figures checked against the transcript); it must be settled before the read-back.
+   */
+  productOnCard?: boolean;
 }
 
 /** GST rate in percent, by catalogue id (from the seller's products). Anything missing is 18%. */

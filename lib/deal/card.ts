@@ -25,7 +25,17 @@ export interface LiveCard {
   status: CardStatus;
   /** Which read-back this is: the seller's Confirm is accepted once, for this version only. */
   version: number;
-  items: { id: string; label: string; quantity: CardFigure; rate: CardFigure; amount: number | null }[];
+  items: {
+    id: string;
+    label: string;
+    quantity: CardFigure;
+    rate: CardFigure;
+    amount: number | null;
+    /** Phone calls: the product as said is not matched yet; the seller picks it (choices below). */
+    unmatched: boolean;
+  }[];
+  /** The seller's products, to pick an unmatched line from. */
+  choices: { product: string; sizeMm: number; label: string }[];
   terms: {
     freight: CardFigure;
     delivery: CardFigure;
@@ -60,6 +70,8 @@ export interface CardContext {
   readBackNo?: Party | null;
   /** The read-back's version (the call server counts them). */
   version?: number;
+  /** The seller's products (catalogue matches), offered for an unmatched line. */
+  choices?: { product: string; sizeMm: number; label: string }[];
 }
 
 const EN = "en-IN";
@@ -101,7 +113,9 @@ function missingItem(state: DealState, missing: MissingField): LiveCard["stillTo
   if (!("lineId" in missing)) return { key: "items", label: MISSING_LABEL.items, term: null, ask: "buyer" };
   const line = state.lines.find((l) => l.id === missing.lineId);
   const label = `${MISSING_LABEL[missing.field]}${line && (line.product || line.sizeMm) ? ` (${lineLabel(line)})` : ""}`;
-  return { key: `${missing.lineId}:${missing.field}`, label, term: null, ask: missing.field === "price" ? "seller" : "buyer" };
+  // Phone calls: an unmatched product or size is the seller's to pick.
+  const sellerPicks = Boolean(state.rules?.productOnCard) && (missing.field === "product" || missing.field === "size");
+  return { key: `${missing.lineId}:${missing.field}`, label, term: null, ask: missing.field === "price" || sellerPicks ? "seller" : "buyer" };
 }
 
 export function buildCard(state: DealState, context: CardContext = {}): LiveCard {
@@ -133,7 +147,9 @@ export function buildCard(state: DealState, context: CardContext = {}): LiveCard
       quantity: figure(state, { lineId: line.id, field: "quantity" }, line.quantity as DealField<FieldValue>, (v) => renderValue({ lineId: line.id, field: "quantity" }, v, EN)),
       rate: figure(state, { lineId: line.id, field: "price" }, line.price as DealField<FieldValue>, (v) => renderValue({ lineId: line.id, field: "price" }, v, EN)),
       amount: lineTotal(line),
+      unmatched: Boolean(line.unmatched),
     })),
+    choices: context.choices ?? [],
     terms: {
       freight: terms.freightPaidBy.value === null && defaults.freightPaidBy
         ? { text: capital(renderValue({ term: "freightPaidBy" }, defaults.freightPaidBy, EN)), state: "confirming" }

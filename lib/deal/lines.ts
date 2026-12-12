@@ -186,6 +186,11 @@ export function renderAction(state: DealState, action: Action, language: Languag
       if ("term" in missing && missing.term === "gst") return t.gstQuestion;
       if ("term" in missing && missing.term === "paymentTerms") return t.paymentQuestion;
       if ("term" in missing && missing.term === "deliveryPlace") return t.placeQuestion;
+      // An unmatched product (phone calls): the seller picks it on her card, or says it.
+      if ("lineId" in missing && missing.field === "product") {
+        const line = getLine(state, missing.lineId);
+        if (line.unmatched && line.product) return fill(t.pickProduct, { said: line.product });
+      }
       return fill(t.missingField, { field: renderMissing(state, missing, language) });
     }
     case "ask_confirm":

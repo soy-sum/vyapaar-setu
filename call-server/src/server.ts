@@ -9,6 +9,7 @@
 //   GET  /calls/:id              a deal call's phase and shared record (token required)
 //   POST /calls/:id/confirm      the seller tapped Confirm at the read-back (token required)
 //   POST /calls/:id/skip         the seller skipped a required term: { term } (token required)
+//   POST /calls/:id/pick         the seller picked an unmatched product: { lineId, product, sizeMm } or { lineId, keep: true }
 //   GET  /whatsapp/webhook       Meta checks the webhook (hub.verify_token = WHATSAPP_VERIFY_TOKEN)
 //   POST /whatsapp/webhook       the buyer's button taps, Meta (signed with WHATSAPP_APP_SECRET)
 //   POST /whatsapp/twilio        the buyer's text reply, Twilio sandbox (signed with TWILIO_AUTH_TOKEN)
@@ -443,14 +444,18 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         }
         return json(res, 200, await remind({ db, whatsapp: whatsappClient(), dealId, log }));
       }
-      const tapMatch = /^\/calls\/([\w-]+)\/(confirm|skip)$/.exec(url.pathname);
+      const tapMatch = /^\/calls\/([\w-]+)\/(confirm|skip|pick)$/.exec(url.pathname);
       if (req.method === "POST" && tapMatch) {
         const session = sessions.get(tapMatch[1]);
         if (!session) return json(res, 404, { error: "UNKNOWN_CALL" });
         let refused: string | null;
-        const tapBody = JSON.parse((await readBody(req)) || "{}") as { term?: unknown; version?: unknown };
+        const tapBody = JSON.parse((await readBody(req)) || "{}") as { term?: unknown; version?: unknown; lineId?: unknown; product?: unknown; sizeMm?: unknown; keep?: unknown };
         if (tapMatch[2] === "confirm") refused = session.confirmBySeller(typeof tapBody.version === "number" ? tapBody.version : undefined);
-        else {
+        else if (tapMatch[2] === "pick") {
+          const lineId = typeof tapBody.lineId === "string" ? tapBody.lineId : "";
+          const choice = tapBody.keep === true ? ({ keep: true } as const) : typeof tapBody.product === "string" && typeof tapBody.sizeMm === "number" ? { product: tapBody.product, sizeMm: tapBody.sizeMm } : null;
+          refused = choice ? session.pickBySeller(lineId, choice) : "NOT_UNMATCHED";
+        } else {
           const { term } = tapBody;
           refused = typeof term === "string" && (ALL_TERM_NAMES as string[]).includes(term) ? session.skipBySeller(term as TermName) : "NOT_MISSING";
         }

@@ -6,7 +6,7 @@
 // Seller-only lines (floor nudges) are marked private and may only go to the seller's leg.
 
 import { dealContext } from "@/lib/deal/context";
-import { createDeal, didntCatch, processTurn, requestClose, skipTerm } from "@/lib/deal/engine";
+import { createDeal, didntCatch, pickProduct, processTurn, requestClose, skipTerm } from "@/lib/deal/engine";
 import { renderAction, renderTerm, renderValue } from "@/lib/deal/lines";
 import { hasNumbers } from "@/lib/deal/offers";
 import { computeTotals } from "@/lib/deal/pricing";
@@ -181,6 +181,23 @@ export class DealDesk {
   constructor(languages: Record<Leg, LanguageCode>, private readonly interpreter: Interpreter, setup: DealSetup = {}) {
     this.languages = { ...languages };
     this.deal = { ...createDeal(), ...setup };
+  }
+
+  /** The seller picks which product an unmatched line is, on her card (13 Dec). Null if it is not waiting for one. */
+  pick(lineId: string, choice: { product: string; sizeMm: number } | { keep: true }): TurnResult | null {
+    const line = this.deal.lines.find((entry) => entry.id === lineId);
+    if (!line?.unmatched) return null;
+    const before = this.deal.phase;
+    const { state, actions } = pickProduct(this.deal, lineId, choice);
+    this.deal = state;
+    this.noteReadBack(before);
+    const outputs = outputsFor(state, actions, this.languages);
+    for (const leg of ["seller", "buyer"] as Leg[]) {
+      const question = actions.filter((a) => a.to === leg && (a.type.startsWith("ask_") || a.type === "read_back")).at(-1);
+      if (question) this.lastQuestion[leg] = question;
+    }
+    for (const o of outputs) if (o.private && "text" in o) this.noteSeller(o.text);
+    return { outputs, expect: null, finish: false };
   }
 
   /** The seller leaves a required term out (the Skip on the quotation card). */

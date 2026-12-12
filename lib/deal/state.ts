@@ -14,8 +14,8 @@ const REQUIRED_TERMS: TermName[] = ["creditDays", "freightPaidBy", "deliveryDays
  * agreed; freight is optional and defaults from the seller's settings; the delivery place
  * defaults to the buyer's city.
  */
-export function phoneRules(defaults: DealRules["defaults"] = {}): DealRules {
-  return { required: ["gst", "paymentTerms", "deliveryDays", "deliveryPlace"], defaults };
+export function phoneRules(defaults: DealRules["defaults"] = {}, productOnCard = true): DealRules {
+  return { required: ["gst", "paymentTerms", "deliveryDays", "deliveryPlace"], defaults, ...(productOnCard ? { productOnCard: true } : {}) };
 }
 
 export const emptyField = <T>(): DealField<T> => ({ value: null, status: "empty" });
@@ -79,8 +79,9 @@ export function missingFields(state: DealState): MissingField[] {
   if (state.lines.length === 0) return [{ field: "items" }];
   const missing: MissingField[] = [];
   for (const line of state.lines) {
-    if (!line.product) missing.push({ lineId: line.id, field: "product" });
-    if (!line.sizeMm) missing.push({ lineId: line.id, field: "size" });
+    // An unmatched product (phone calls) is one thing to settle: which product it is.
+    if (!line.product || line.unmatched) missing.push({ lineId: line.id, field: "product" });
+    else if (!line.sizeMm && !line.custom) missing.push({ lineId: line.id, field: "size" });
     if (!line.quantity.value?.unit) missing.push({ lineId: line.id, field: "quantity" });
     // A price in a unit that cannot be multiplied by the quantity is not settled either.
     if (!line.price.value?.unit || (line.quantity.value?.unit && lineTotal(line) === null)) {
@@ -117,6 +118,8 @@ export function askedParty(state: DealState, missing: MissingField): Party | nul
   if (!state.rules) return state.closingBy;
   if ("term" in missing) return missing.term === "deliveryPlace" ? "buyer" : "seller";
   if (!("lineId" in missing)) return "buyer";
+  // An unmatched product is the seller's to pick (her card, or her words at the close).
+  if (state.rules.productOnCard && (missing.field === "product" || missing.field === "size")) return "seller";
   return missing.field === "price" ? "seller" : "buyer";
 }
 

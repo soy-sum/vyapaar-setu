@@ -68,7 +68,7 @@ export interface LiveView {
 }
 
 /** Why a tap on the card was not taken. */
-export type TapRefused = "NOT_READING_BACK" | "ALREADY_CONFIRMED" | "STALE_VERSION" | "NOT_MISSING" | "CALL_ENDED";
+export type TapRefused = "NOT_READING_BACK" | "ALREADY_CONFIRMED" | "STALE_VERSION" | "NOT_MISSING" | "NOT_UNMATCHED" | "CALL_ENDED";
 
 export interface SessionHooks {
   record?(entry: RecordEntry): void;
@@ -243,6 +243,14 @@ export class CallSession {
         ? this.desk.handle("seller", "Confirmed on the app", "1", undefined, undefined, turnId)
         : null,
     );
+    return null;
+  }
+
+  /** The seller picked which product an unmatched line is, on her card (13 Dec). */
+  pickBySeller(lineId: string, choice: { product: string; sizeMm: number } | { keep: true }): TapRefused | null {
+    if (this.state.phase === "ended") return "CALL_ENDED";
+    if (!this.desk.deal.lines.some((line) => line.id === lineId && line.unmatched)) return "NOT_UNMATCHED";
+    this.tap(`pick-${lineId}`, () => this.desk.pick(lineId, choice));
     return null;
   }
 

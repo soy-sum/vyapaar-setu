@@ -78,6 +78,44 @@ function Slot({ who, answer }: { who: string; answer: boolean | null }) {
   );
 }
 
+/**
+ * A product Setu could not match (13 Dec): the call went on; the seller says which of her products
+ * it is, or keeps it as said. The read-back waits for this.
+ */
+function PickProduct({ said, choices, busy, onPick }: {
+  said: string;
+  choices: LiveCard["choices"];
+  busy: boolean;
+  onPick: (choice: { product: string; sizeMm: number } | { keep: true }) => void;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <div className="mt-2 rounded-xl border border-attention-edge bg-attention px-3 py-2 text-attention-ink">
+      <p className="text-sm font-semibold">Which product is “{said}”? The call goes on; pick it before the deal is closed.</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <select aria-label={`Product for ${said}`} className="min-h-11 flex-1 rounded-[10px] border border-line bg-surface px-2 text-ink" value={value} onChange={(e) => setValue(e.target.value)}>
+          <option value="">Choose from your products…</option>
+          {choices.map((c) => <option key={c.label} value={c.label}>{c.label}</option>)}
+        </select>
+        <button
+          type="button"
+          className="min-h-11 rounded-[10px] bg-seller px-3 font-semibold text-white disabled:opacity-50"
+          disabled={busy || !value}
+          onClick={() => {
+            const c = choices.find((entry) => entry.label === value);
+            if (c) onPick({ product: c.product, sizeMm: c.sizeMm });
+          }}
+        >
+          {busy ? "Saving…" : "Use this"}
+        </button>
+      </div>
+      <button type="button" className="mt-1 min-h-11 text-sm underline disabled:opacity-50" disabled={busy} onClick={() => onPick({ keep: true })}>
+        Keep “{said}” as said (not in my product list)
+      </button>
+    </div>
+  );
+}
+
 export function QuotationCard({
   live, callId, buyer, ended,
 }: {
@@ -92,7 +130,7 @@ export function QuotationCard({
   const by = (party: "seller" | "buyer") => (party === "seller" ? "you" : buyer.name);
   const status = STATUS[card.status];
 
-  const tap = async (key: string, body: { kind: "confirm"; version?: number } | { kind: "skip"; term: string }) => {
+  const tap = async (key: string, body: { kind: "confirm"; version?: number } | { kind: "skip"; term: string } | { kind: "pick"; lineId: string; product?: string; sizeMm?: number; keep?: boolean }) => {
     setBusy(key);
     setError(null);
     const result = await api(`/calls/${callId}/tap`, { method: "POST", body });
@@ -133,6 +171,14 @@ export function QuotationCard({
                 <Figure figure={item.quantity} by={by} />
                 <Figure figure={item.rate} by={by} />
               </div>
+              {item.unmatched && !ended && (
+                <PickProduct
+                  said={item.label}
+                  choices={card.choices}
+                  busy={busy === `pick-${item.id}`}
+                  onPick={(choice) => tap(`pick-${item.id}`, { kind: "pick", lineId: item.id, ...choice })}
+                />
+              )}
             </li>
           ))}
         </ul>

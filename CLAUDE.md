@@ -52,7 +52,7 @@ Sarvam `saaras:v4`, `mode="transcribe"`. Check docs.sarvam.ai before changing; n
 
 ## Deal engine rules
 - The LLM is not trusted: `lib/deal/ground.ts` removes units that are not in the transcript, compares the numbers on the card and in the translation with the transcript (`numbers.ts`), and rejects the wrong script. A translation whose numbers are still wrong after one retry is never spoken: the engine emits `deliver_corrected`, built from the card, or asks again. A real model invented a unit and used the wrong script.
-- Never guess a number, unit, product or size: unclear is asked, and the other side hears nothing until it is clear.
+- Never guess a number, unit, product or size: unclear is asked, and the other side hears nothing until it is clear. Phone calls only (`rules.productOnCard`, agreed 13 Dec): a product Setu cannot match does not stop the call; the line waits on the seller's card ("unmatched") until she picks it, and the read-back waits for that. A unit still unclear after Setu asked twice is passed on as said (only if its figures checked out); the field stays unclear and must be settled before the read-back. Nothing is ever guessed.
 - All changes go through `processTurn`, `didntCatch` or `requestClose`. They never mutate their input.
 - Floor prices appear only in actions marked `silent` and addressed to the seller.
 - Final numbers are spoken from templates in `lib/i18n/setu-lines.ts`, never from the LLM.

@@ -5,13 +5,14 @@ import { errorResponse } from "@/lib/server/http";
 import { callServer, notSet } from "./api";
 import type { Db } from "./db";
 
-export type Tap = { kind: "confirm"; version?: number } | { kind: "skip"; term: string };
+export type Tap = { kind: "confirm"; version?: number } | { kind: "skip"; term: string } | { kind: "pick"; lineId: string; product?: string; sizeMm?: number; keep?: boolean };
 
 const REFUSED: Record<string, string> = {
   NOT_READING_BACK: "Setu has not read the terms back yet.",
   ALREADY_CONFIRMED: "Your yes is already counted.",
   STALE_VERSION: "The terms changed since you tapped. Check the new read-back and tap again.",
   NOT_MISSING: "That term is not waiting to be agreed.",
+  NOT_UNMATCHED: "That line already has its product.",
   CALL_ENDED: "The call has ended.",
   UNKNOWN_CALL: "This call is not running any more.",
 };
@@ -27,7 +28,11 @@ export async function sendTap(db: Db, callId: string, tap: Tap): Promise<Respons
     response = await fetch(`${server.url}/calls/${encodeURIComponent(call.session_id)}/${tap.kind}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-webhook-secret": server.secret },
-      body: JSON.stringify(tap.kind === "skip" ? { term: tap.term } : tap.version !== undefined ? { version: tap.version } : {}),
+      body: JSON.stringify(
+        tap.kind === "skip" ? { term: tap.term }
+          : tap.kind === "pick" ? { lineId: tap.lineId, ...(tap.keep ? { keep: true } : { product: tap.product, sizeMm: tap.sizeMm }) }
+            : tap.version !== undefined ? { version: tap.version } : {},
+      ),
       signal: AbortSignal.timeout(8_000),
     });
   } catch {
