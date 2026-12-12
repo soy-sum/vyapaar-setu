@@ -8,7 +8,7 @@ import { catalogueFor, computeTotals, gstRateOf, lineTotal } from "@/lib/deal/pr
 import type { FreightPayer, GstMode, GstRates, LineItem, PaymentTerms, Price, Quantity } from "@/lib/deal/types";
 import { dueDate } from "./deal-status";
 import { engineItemFor, type Buyer, type DealRow, type Product, type Seller } from "./db";
-import { splitGst, type GstType } from "./gst";
+import { gstType as gstTypeOf, splitGst, type GstType } from "./gst";
 
 export type BillKind = "proforma" | "estimate";
 
@@ -117,7 +117,8 @@ export function buildBill(input: {
   const totals = computeTotals({ lines: items, terms: { gst: { value: gstMode, status: "confirmed" } } as never, gstRates: rates });
   if (!totals) throw new BillError("LINE_INCOMPLETE");
   const lineRates = items.map((line) => Math.round(gstRateOf(line, rates) * 10000) / 100);
-  const gstType = saved.gstType ?? null;
+  // The states as they are now (a buyer's state may be set after the call), else as saved.
+  const gstType = gstTypeOf(input.seller.state, input.buyer.state) ?? saved.gstType ?? null;
   const gstPaise = Math.round(totals.gst * 100);
   const split = splitGst(gstPaise, gstType);
   const creditDays = input.deal.credit_days ?? saved.creditDays ?? null;

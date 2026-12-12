@@ -8,10 +8,11 @@ import { api, DEAL_STATUS_TEXT, dayText, END_TEXT, isFinished, problem, STATUS_T
 import type { Buyer, Seller } from "@/lib/finale/db";
 import { Chip, LockIcon, PRIMARY, SECONDARY } from "../Icons";
 import { AppCallPanel } from "./AppCallPanel";
-import { languageName } from "./BuyersPage";
+import { languageName, StateSelect } from "./BuyersPage";
+import { gstType } from "@/lib/finale/gst";
 import { CallView } from "./CallView";
 import { Contained } from "./Contained";
-import { CARD, ErrorLine, SetuShell } from "./SetuShell";
+import { CARD, ErrorLine, INPUT, LABEL, SetuShell } from "./SetuShell";
 
 export interface CallListItem {
   id: string;
@@ -40,6 +41,63 @@ export function CallList({ calls, showBuyer }: { calls: CallListItem[]; showBuye
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * The buyer's city (default delivery place on a call) and state (IGST or CGST + SGST on bills),
+ * shown with what they decide and editable here.
+ */
+function BuyerPlace({ buyer, sellerState, onSaved }: { buyer: Buyer; sellerState: string | null; onSaved: (b: Buyer) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [city, setCity] = useState(buyer.city ?? "");
+  const [state, setState] = useState(buyer.state ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const type = gstType(sellerState, buyer.state);
+  const gstLine =
+    type === "igst" ? `Bills: IGST (${sellerState} → ${buyer.state})`
+      : type === "cgst_sgst" ? `Bills: CGST + SGST (both in ${buyer.state})`
+        : !buyer.state ? "Set their state to choose IGST or CGST + SGST on bills."
+          : "Set your own state in your profile to choose IGST or CGST + SGST.";
+
+  if (!editing) {
+    return (
+      <div className="mt-3 rounded-xl border border-line px-3 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p><span className="font-semibold">{[buyer.city, buyer.state].filter(Boolean).join(", ") || "City and state not set"}</span></p>
+          <button type="button" className={`${SECONDARY} min-h-9 px-3 py-1 text-sm`} onClick={() => { setCity(buyer.city ?? ""); setState(buyer.state ?? ""); setEditing(true); }}>Edit</button>
+        </div>
+        <p className="text-sm text-muted">{buyer.city ? `Setu delivers to ${buyer.city} unless they say otherwise. ` : ""}{gstLine}</p>
+        {!sellerState && buyer.state && <Link href="/setu/profile" className="text-sm underline">Open your profile</Link>}
+      </div>
+    );
+  }
+  return (
+    <form
+      className="mt-3 rounded-xl border border-seller-ring px-3 py-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setBusy(true);
+        setError(null);
+        const result = await api<Buyer>(`/buyers/${buyer.id}`, { method: "PATCH", body: { city, state } });
+        setBusy(false);
+        if (!result.ok) return setError(problem(result));
+        onSaved(result.data);
+        setEditing(false);
+      }}
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div><label className={LABEL} htmlFor="bp-city">City (default delivery place)</label><input id="bp-city" className={INPUT} value={city} onChange={(e) => setCity(e.target.value)} /></div>
+        <div><label className={LABEL} htmlFor="bp-state">State (IGST or CGST + SGST)</label><StateSelect id="bp-state" value={state} onChange={setState} /></div>
+      </div>
+      <div className="mt-3 flex gap-2">
+        <button type="submit" className={PRIMARY} disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+        <button type="button" className={SECONDARY} disabled={busy} onClick={() => setEditing(false)}>Cancel</button>
+      </div>
+      <p className="mt-2 text-sm text-muted">Bills not yet sent use the new state. Bills already sent stay as they are.</p>
+      <ErrorLine text={error} />
+    </form>
   );
 }
 
@@ -114,6 +172,7 @@ export function BuyerPage({ buyerId }: { buyerId: string }) {
           {buyer && (
             <p className="text-muted tabular-nums">{buyer.phone} · speaks {languageName(buyer.language)}{buyer.language_confirmed ? " (confirmed on a call)" : ""}</p>
           )}
+          {buyer && <BuyerPlace buyer={buyer} sellerState={seller?.state ?? null} onSaved={setBuyer} />}
           {openDeals.length > 0 && (
             <fieldset className="mt-4">
               <legend className="text-[13px] font-medium text-muted">This call is for</legend>

@@ -22,9 +22,16 @@ describe("bill", () => {
     expect(billGaps(bill)).toEqual([]);
   });
 
+  it("the states as they are now decide IGST or CGST + SGST, over what was saved at the call", () => {
+    const saved = { ...TERMS, gstType: null };
+    expect(buildBill({ deal: deal(saved), seller: SELLER, buyer: { ...BUYER, state: "West Bengal" } as Buyer, products: PRODUCTS, billDate: "2026-12-10" }).gst).toEqual({ igst: 13320 });
+    expect(buildBill({ deal: deal({ ...TERMS, gstType: "igst" }), seller: SELLER, buyer: BUYER, products: PRODUCTS, billDate: "2026-12-10" }).gst).toEqual({ cgst: 6660, sgst: 6660 });
+    expect(buildBill({ deal: deal({ ...TERMS, gstType: "igst" }), seller: { ...SELLER, state: null } as Seller, buyer: BUYER, products: PRODUCTS, billDate: "2026-12-10" }).gst).toEqual({ igst: 13320 });
+  });
+
   it("each product keeps its own GST rate; a missing HSN or GSTIN is listed for a proforma", () => {
     const terms = { ...TERMS, lines: [line("E6013", 2.5, 10, 1000), line("E7018", 3.15, 10, 1000)], gstType: "igst" };
-    const bill = buildBill({ deal: deal(terms), seller: { ...SELLER, gstin: null }, buyer: BUYER, products: PRODUCTS, billDate: "2026-12-10" });
+    const bill = buildBill({ deal: deal(terms), seller: { ...SELLER, gstin: null }, buyer: { ...BUYER, state: "West Bengal" } as Buyer, products: PRODUCTS, billDate: "2026-12-10" });
     expect(bill).toMatchObject({ gst: { igst: 3000 }, gstRate: null, total: 23000 });
     expect(billGaps(bill)).toEqual(["Your GSTIN", "HSN code for each product"]);
   });
