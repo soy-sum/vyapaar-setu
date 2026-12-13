@@ -247,6 +247,20 @@ export class Db {
     return this.request<DealRow[]>(`deals?seller_id=eq.${encodeURIComponent(sellerId)}${buyer}&select=*&order=updated_at.desc&limit=100`);
   }
 
+  // ---- Reset demo (13 Dec): seller-wide clean-up and seeded rows ----
+
+  /** Deletes every deal of the seller; their calls, turns and documents go with them (cascade). */
+  deleteDeals(sellerId = DEMO_SELLER_ID) {
+    return this.request<null>(`deals?seller_id=eq.${encodeURIComponent(sellerId)}`, { method: "DELETE" });
+  }
+  deleteProducts(sellerId = DEMO_SELLER_ID) {
+    return this.request<null>(`products?seller_id=eq.${encodeURIComponent(sellerId)}`, { method: "DELETE" });
+  }
+  /** A deal with its past already filled in (status, terms, bill and due dates). */
+  seedDeal(row: Omit<DealRow, "id" | "created_at" | "updated_at"> & { updated_at?: string; created_at?: string }) {
+    return this.insert<DealRow>("deals", row);
+  }
+
   // ---- Calls and turns ----
 
   createCall(row: Pick<CallRow, "deal_id" | "seller_id" | "buyer_id" | "path" | "session_id" | "status">) {

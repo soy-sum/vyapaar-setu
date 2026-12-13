@@ -12,7 +12,9 @@
     "test": "vitest run",
     "sample:audio": "node --env-file=.env node_modules/vitest/vitest.mjs run --config vitest.audio.config.mts",
     "sarvam:check": "node --env-file=.env scripts/sarvam-check.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "demo:up": "node scripts/demo-up.mjs",
+    "preflight": "node scripts/preflight.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

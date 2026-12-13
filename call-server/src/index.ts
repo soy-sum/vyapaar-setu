@@ -4,6 +4,8 @@ import { createCallServer } from "./server.js";
 import { keepConnectionsOpen } from "./connections.js";
 
 loadEnvFile();
+// On Render (13 Dec) the public address is the service's own, and never changes: no tunnel.
+if (!process.env.PUBLIC_HOST?.trim() && process.env.RENDER_EXTERNAL_HOSTNAME) process.env.PUBLIC_HOST = process.env.RENDER_EXTERNAL_HOSTNAME;
 keepConnectionsOpen();
 const port = Number(process.env.PORT) || 8080;
 const { server, drain, liveCalls } = createCallServer(consoleLog);
@@ -20,7 +22,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     if (stopping) process.exit(1);
     stopping = true;
     consoleLog.info("shutting down: no new calls; waiting for live calls", { liveCalls: liveCalls() });
-    void drain().then((clean) => {
+    // Render stops a service at most 300 s after asking it to; elsewhere up to 10 minutes.
+    void drain(process.env.RENDER ? 290_000 : 10 * 60_000).then((clean) => {
       consoleLog.info("shut down", { clean });
       server.close();
       process.exit(clean ? 0 : 1);

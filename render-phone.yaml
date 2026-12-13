@@ -1,0 +1,66 @@
+# Render Blueprint for the phone-call app (branch phone-call), 13 Dec. Separate from render.yaml,
+# which is the live browser demo and stays as it is. In Render: New > Blueprint, this repo,
+# branch phone-call, Blueprint file path render-phone.yaml.
+#
+# Every key is entered in Render's dashboard only (sync: false): the repo is public.
+
+services:
+  # Phone calls: Exotel audio, Sarvam, Gemini, WhatsApp webhooks, bills. Holds live calls in
+  # memory, so exactly one instance, always on (Starter), no autoscaling. WebSockets work on
+  # Render web services as they are.
+  - type: web
+    name: vyapaar-setu-calls
+    runtime: node
+    plan: starter
+    region: singapore
+    numInstances: 1
+    branch: phone-call
+    buildCommand: npm ci --include=dev && npm --prefix call-server ci --include=dev
+    startCommand: npm --prefix call-server start
+    healthCheckPath: /health
+    # A deploy or restart waits for live calls to end (the server stops new calls first).
+    maxShutdownDelaySeconds: 300
+    envVars:
+      - { key: WEBHOOK_SECRET, sync: false }
+      - { key: EXOTEL_SID, sync: false }
+      - { key: EXOTEL_API_KEY, sync: false }
+      - { key: EXOTEL_API_TOKEN, sync: false }
+      - { key: EXOTEL_SUBDOMAIN, sync: false }
+      - { key: EXOPHONE, sync: false }
+      - { key: EXOTEL_APP_ID, sync: false }
+      - { key: SARVAM_API_KEY, sync: false }
+      - { key: GEMINI_API_KEY, sync: false }
+      - { key: INTERPRETER_MODEL, sync: false }
+      - { key: INTERPRETER_BACKUP_MODEL, sync: false }
+      - { key: SUPABASE_URL, sync: false }
+      - { key: SUPABASE_SERVICE_ROLE_KEY, sync: false }
+      - { key: WHATSAPP_PROVIDER, sync: false }
+      - { key: TWILIO_ACCOUNT_SID, sync: false }
+      - { key: TWILIO_AUTH_TOKEN, sync: false }
+      - { key: TWILIO_WHATSAPP_FROM, sync: false }
+      # Optional: leave empty to use this service's own Render address.
+      - { key: PUBLIC_HOST, sync: false }
+
+  # The seller's app (Next.js, the same Docker image as the live link).
+  - type: web
+    name: vyapaar-setu-app
+    runtime: docker
+    plan: starter
+    region: singapore
+    numInstances: 1
+    branch: phone-call
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - { key: SUPABASE_URL, sync: false }
+      - { key: SUPABASE_SERVICE_ROLE_KEY, sync: false }
+      # https://<the call server's Render address>, no slash at the end
+      - { key: CALL_SERVER_URL, sync: false }
+      - { key: WEBHOOK_SECRET, sync: false }
+      # The app is public: the passcode keeps floor prices and calls to you.
+      - { key: SETU_PASSCODE, sync: false }
+      # Optional, for the browser demo's live voice
+      - { key: SARVAM_API_KEY, sync: false }
+      - { key: LLM_API_KEY, sync: false }
+      - { key: LLM_PROVIDER, sync: false }
+      - { key: LLM_MODEL, sync: false }
