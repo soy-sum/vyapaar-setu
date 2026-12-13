@@ -15,11 +15,13 @@ export async function GET(request: Request, { params }: Context) {
   const after = Number(new URL(request.url).searchParams.get("after")) || 0;
   return withDb(request, async (db) => {
     const call = await db.call(id);
-    const [turns, buyer, deal, documents] = await Promise.all([
+    const [turns, buyer, deal, documents, traces] = await Promise.all([
       db.turns(id, after),
       db.buyer(call.buyer_id).catch(() => null),
       db.deal(call.deal_id),
       db.documents(call.deal_id),
+      // "Behind the call": all traces each time (they gain timings after the turn is saved). Seller's app only.
+      db.traces(id).catch(() => []),
     ]);
     const copies = documents.filter((d) => d.kind === "quotation");
     const links: Record<string, string> = {};
@@ -39,7 +41,8 @@ export async function GET(request: Request, { params }: Context) {
         deal: { id: deal.id, title: deal.title, status: deal.status },
         buyer: buyer ? { id: buyer.id, name: buyer.name, language: buyer.language, city: buyer.city ?? null } : null,
       },
-      turns,
+      turns: turns.map(({ trace: _trace, ...turn }) => turn),
+      traces: traces.map((t) => t.trace),
       links,
     };
   });

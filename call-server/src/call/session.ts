@@ -15,6 +15,7 @@ import type { Listener, Speech, Voice } from "./speech.js";
 import { DealDesk, StaleTurnError, forSpeech, type DealSetup, type EarlySpeech, type Interpreter, type RecordEntry, type TurnResult } from "./deal-desk.js";
 import { SentenceSplitter, safeToSpeakEarly, type FastInput } from "./fast-translate.js";
 import { cardEvents, type CardContext, type CardEvent, type LiveCard } from "@/lib/deal/card";
+import type { TraceSpoken, TurnTrace } from "@/lib/finale/trace";
 import type { TermName } from "@/lib/deal/types";
 import { missingFields } from "@/lib/deal/state";
 import type { Floors } from "@/lib/deal/types";
@@ -75,6 +76,8 @@ export interface SessionHooks {
   phase?(phase: CoordinatorState["phase"], dealPhase: string): void;
   /** The card or who is talking changed. */
   live?(view: LiveView): void;
+  /** "Behind the call": a turn's trace, sent again as timings arrive. Called after the turn's work; never awaited. */
+  trace?(trace: TurnTrace): void;
 }
 
 const CHIME = tone(160, 660, 0.15);
@@ -122,6 +125,7 @@ export class CallSession {
     this.savedBuyerLanguage = buyer.language;
     this.state = initialState(buyer.language, deps.returningBuyer === true);
     this.desk = new DealDesk({ seller: seller.language, buyer: buyer.language }, deps.interpreter, { ...(deps.floors ? { floors: deps.floors } : {}), ...deps.dealSetup });
+    this.desk.onStale = (turnId) => this.noteStale(turnId);
   }
 
   person(leg: Leg): Person {
@@ -434,6 +438,7 @@ export class CallSession {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         const result = await Promise.race([this.desk.handle(speaker, text, digit, controller.signal, early, turnId), timedOut]);
+        const wentFast = this.earlyStarted.has(turnId);
         stop();
         this.timer.mark("translation", { once: true });
         const answered = this.deps.interpreter.lastAnswer?.() ?? null;
@@ -447,6 +452,7 @@ export class CallSession {
           outputs: result.outputs.map((o) => (o.private ? `${o.leg}: [private]` : `${o.leg}: ${"text" in o ? o.text : o.phrase}`)),
         });
         this.dispatch({ type: "interpreted", turnId, ...result });
+        this.recordTrace(turnId, speaker, text, digit, result, wentFast ? "fast" : digit ? "keypad" : "full");
         if (!result.outputs.some((o) => "text" in o && o.leg === other(speaker))) this.timer.finish();
         return;
       } catch (error) {
@@ -463,6 +469,67 @@ export class CallSession {
     stop();
     this.timer.finish();
     this.dispatch({ type: "interpret_failed", turnId });
+    this.recordTrace(turnId, speaker, text, digit, { outputs: [{ leg: speaker, phrase: "repeat" }], expect: speaker, finish: false }, "none", "No answer in time: the speaker was asked to repeat");
+  }
+
+  // ---- "Behind the call" (13 Dec) ---------------------------------------------------------
+
+  private readonly traces = new Map<number, TurnTrace>();
+  /** The turn whose first audio is still to be timed. */
+  private timingTurn: number | null = null;
+
+  /** Completes a turn's trace and sends it on, after the turn's own work. Never throws. */
+  private recordTrace(turnId: number, speaker: Leg, text: string, digit: string | undefined, result: TurnResult, path: TurnTrace["interpreter"]["path"], failed?: string): void {
+    try {
+      const answered = path === "full" || path === "fast" ? (this.deps.interpreter.lastAnswer?.() ?? null) : null;
+      const base = result.trace ?? {
+        turnId, seq: null, speaker, language: this.person(speaker).language, heard: { text: text || digit || "" },
+        proposed: null, accepted: [], checks: [], overrode: false, at: new Date().toISOString(),
+        spoken: result.outputs.map((o): TraceSpoken => ("text" in o ? { leg: o.leg, text: o.text, source: "template" } : { leg: o.leg, text: this.text(o.phrase, o.leg), source: "phrase" })),
+      };
+      const peek = this.timer.peek();
+      const trace: TurnTrace = {
+        ...base,
+        turnId,
+        heard: { text: base.heard.text || text, sttMs: peek.transcript ?? null },
+        interpreter: {
+          path,
+          models: answered?.models ?? (answered ? [answered.model] : []),
+          winner: answered?.model ?? null,
+          ms: answered?.ms ?? null,
+          staleDropped: this.traces.get(turnId)?.interpreter.staleDropped ?? 0,
+          ...(failed ? { failed } : {}),
+        },
+        timing: null,
+      };
+      this.traces.set(turnId, trace);
+      if (this.traces.size > 200) this.traces.delete(this.traces.keys().next().value!);
+      this.timingTurn = turnId;
+      this.emitTrace(trace);
+    } catch (error) {
+      this.deps.log.warn("trace failed", { session: this.id, turn: turnId, error: String((error as Error).message ?? error) });
+    }
+  }
+
+  private noteStale(turnId: number): void {
+    const trace = this.traces.get(turnId);
+    if (!trace) return;
+    trace.interpreter.staleDropped += 1;
+    this.emitTrace(trace);
+  }
+
+  /** Off the turn's path: the hook runs later, and a failure there is only logged. */
+  private emitTrace(trace: TurnTrace): void {
+    const hook = this.deps.hooks?.trace;
+    if (!hook) return;
+    const copy = structuredClone(trace);
+    setImmediate(() => {
+      try {
+        hook(copy);
+      } catch (error) {
+        this.deps.log.warn("trace hook failed", { session: this.id, error: String((error as Error).message ?? error) });
+      }
+    });
   }
 
   /** Turns whose fast-path speech has begun (no "still translating" for them). */
@@ -508,6 +575,13 @@ export class CallSession {
     if (!timing) return;
     this.timings.push(timing);
     this.deps.log.info("turn timing", { session: this.id, turn: this.timings.length, ...timing });
+    const trace = this.timingTurn !== null ? this.traces.get(this.timingTurn) : undefined;
+    if (trace && !trace.timing) {
+      trace.timing = { ttsFirstAudioMs: timing.ttsFirstAudio ?? null, totalMs: timing.firstAudioSent ?? null };
+      if (trace.heard.sttMs === null) trace.heard.sttMs = timing.transcript ?? null;
+      this.timingTurn = null;
+      this.emitTrace(trace);
+    }
   }
 
   private openLeg(leg: Leg): void {

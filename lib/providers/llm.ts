@@ -101,15 +101,25 @@ async function anthropic({ apiKey, model }: LlmConfig, prompt: string): Promise<
 const CALLS = { gemini, openai, anthropic };
 
 export class LlmProvider implements DealExtractor {
+  /**
+   * The AI's last answer as proposed, before our checks ("Behind the call", 13 Dec), and whether
+   * it was asked again. Read-only notes: nothing here changes what is returned.
+   */
+  lastProposal: Extraction | null = null;
+  lastRetried = false;
+
   constructor(private readonly config: LlmConfig) {}
 
   async extract(input: ExtractInput): Promise<Extraction> {
     const prompt = userPrompt(input);
     const first = await this.ask(prompt);
+    this.lastProposal = first;
+    this.lastRetried = false;
     const problems = this.problems(first, input);
     if (problems.length === 0) return groundExtraction(first, input.text);
     // Seen in practice: Hindi in Urdu script. Ask once more, saying what was wrong.
     const second = await this.ask(`${prompt}\n\nYour last reply was rejected. ${problems.join(" ")}`);
+    this.lastRetried = true;
     if (!inScript(second.translation, input.to)) throw new ProviderError("BAD_RESPONSE");
     // If its numbers are still wrong, this stops the translation from being spoken.
     return groundExtraction(second, input.text);

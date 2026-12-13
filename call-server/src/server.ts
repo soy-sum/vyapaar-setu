@@ -387,6 +387,7 @@ export function createCallServer(log: Log, env: NodeJS.ProcessEnv = process.env,
         const saved = recorder?.hooks();
         const hooks: SessionHooks = {
           record: saved?.record,
+          trace: saved?.trace,
           live: (view) => {
             saved?.live?.(view);
             if (app) browser.notify(id, { type: "live", view });

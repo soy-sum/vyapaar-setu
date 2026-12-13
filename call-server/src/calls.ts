@@ -148,6 +148,11 @@ export class CallRecorder {
         void this.queue("status", () => this.db.updateCall(this.row.id, { status }));
       },
       live: (view) => this.live(view),
+      // "Behind the call": saved on its turn, after the turn's own save (same queue).
+      trace: (trace) => {
+        if (trace.seq === null) return;
+        void this.queue("trace", () => this.db.updateTurnTrace(this.row.id, trace.seq!, trace));
+      },
     };
   }
 

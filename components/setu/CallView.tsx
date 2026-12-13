@@ -10,11 +10,15 @@ import type { CallRow, TurnRow } from "@/lib/finale/db";
 import { Chip, FileIcon, LockIcon } from "../Icons";
 import { CARD, ErrorLine } from "./SetuShell";
 import { QuotationCard, type LiveData } from "./QuotationCard";
+import { BehindTheCall } from "./BehindTheCall";
+import type { TurnTrace } from "@/lib/finale/trace";
 import { languageName } from "./BuyersPage";
 
 interface CallData {
   call: CallRow & { final_terms: unknown; quotation: unknown; buyer: { id: string; name: string; language: string; city?: string | null } | null; deal?: { id: string; title: string; status: string } };
   turns: TurnRow[];
+  /** "Behind the call": each turn's trace (seller only). */
+  traces?: TurnTrace[];
   links: Record<string, string>;
 }
 
@@ -51,6 +55,8 @@ function waStatus(result: { ok: boolean; error?: string } | undefined) {
 export function CallView({ callId, sellerName = "You" }: { callId: string; sellerName?: string }) {
   const [data, setData] = useState<CallData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** "Behind the call": off by default. */
+  const [behind, setBehind] = useState(false);
   const turns = useRef<TurnRow[]>([]);
   const end = useRef<HTMLLIElement>(null);
 
@@ -128,13 +134,25 @@ export function CallView({ callId, sellerName = "You" }: { callId: string; selle
   );
 
   // M6.3: with a live card, the card is the main element and the conversation sits beneath it.
+  const toggle = (
+    <label className="flex min-h-11 cursor-pointer items-center justify-end gap-2 text-sm font-semibold">
+      <input type="checkbox" checked={behind} onChange={(e) => setBehind(e.target.checked)} className="size-5" />
+      Behind the call
+    </label>
+  );
+  const panel = behind ? <BehindTheCall traces={data.traces ?? []} names={{ seller: sellerName, buyer: buyerName }} /> : null;
+
   if (live?.card) {
     return (
-      <div className="mx-auto grid max-w-xl gap-5">
-        {dealLink()}
-        <QuotationCard live={live} callId={call.id} buyer={{ name: buyerName, city: call.buyer?.city, language: languageName(call.buyer?.language ?? "") }} ended={isFinished(call.status) || call.ended_at !== null} />
-        {quotationSection()}
-        {transcript}
+      <div className={`mx-auto grid gap-5 ${behind ? "max-w-6xl lg:grid-cols-[minmax(0,36rem)_minmax(0,1fr)] lg:items-start" : "max-w-xl"}`}>
+        <div className="grid gap-5">
+          {toggle}
+          {dealLink()}
+          <QuotationCard live={live} callId={call.id} buyer={{ name: buyerName, city: call.buyer?.city, language: languageName(call.buyer?.language ?? "") }} ended={isFinished(call.status) || call.ended_at !== null} />
+          {quotationSection()}
+          {transcript}
+        </div>
+        {panel && <div className="lg:sticky lg:top-4">{panel}</div>}
       </div>
     );
   }
@@ -174,6 +192,8 @@ export function CallView({ callId, sellerName = "You" }: { callId: string; selle
 
   return (
     <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
+      <div className="lg:col-span-2">{toggle}</div>
+      {panel && <div className="lg:col-span-2">{panel}</div>}
       <div className="lg:col-span-2 empty:hidden">{dealLink()}</div>
       {transcript}
 

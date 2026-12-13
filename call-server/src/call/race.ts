@@ -34,6 +34,11 @@ export interface Answer {
   ms: number;
   /** The backup was started for this turn. */
   raced: boolean;
+  /** Every model asked (for "Behind the call"). */
+  models?: string[];
+  /** The winner's answer as proposed, before our checks; and whether it had to be asked again. */
+  proposal?: Extraction | null;
+  retried?: boolean;
 }
 
 const KEY_FOR: Record<LlmProviderName, string> = { gemini: "GEMINI_API_KEY", anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY" };
@@ -98,7 +103,15 @@ export class RacingInterpreter implements Interpreter {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
-            this.last = { model: contender.name, ms: Date.now() - began, raced: backupStarted };
+            const notes = contender.interpreter as { lastProposal?: Extraction | null; lastRetried?: boolean };
+            this.last = {
+              model: contender.name,
+              ms: Date.now() - began,
+              raced: backupStarted,
+              models: [this.primary.name, ...(backupStarted && this.backup ? [this.backup.name] : [])],
+              proposal: notes.lastProposal ?? null,
+              retried: notes.lastRetried ?? false,
+            };
             resolve(answer);
           },
           (error: unknown) => {

@@ -28,6 +28,11 @@ export class TurnTimer {
     this.stages[stage] = time - this.startedAt;
   }
 
+  /** The current turn's stages so far, without ending it. */
+  peek(): TurnTiming {
+    return { ...this.stages };
+  }
+
   /** Ends the turn; null if none was started. */
   finish(): TurnTiming | null {
     if (this.startedAt === null) return null;

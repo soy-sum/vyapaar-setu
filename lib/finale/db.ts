@@ -112,6 +112,8 @@ export interface TurnRow {
   original_text: string | null;
   translated_text: string | null;
   terms: unknown;
+  /** "Behind the call" (13 Dec): this turn's trace, seller only. */
+  trace?: unknown;
   created_at: string;
 }
 
@@ -277,6 +279,14 @@ export class Db {
   }
   addTurn(row: Omit<TurnRow, "id" | "created_at">) {
     return this.request<null>("turns", { method: "POST", body: row, prefer: "return=minimal" });
+  }
+  /** Saves a turn's trace (written again as timings arrive). */
+  updateTurnTrace(callId: string, seq: number, trace: unknown) {
+    return this.request<null>(`turns?call_id=eq.${encodeURIComponent(callId)}&seq=eq.${seq}`, { method: "PATCH", body: { trace }, prefer: "return=minimal" });
+  }
+  /** Every turn's trace for a call (the panel reads them all; they change after the turn is saved). */
+  traces(callId: string) {
+    return this.request<{ seq: number; trace: unknown }[]>(`turns?call_id=eq.${encodeURIComponent(callId)}&trace=not.is.null&select=seq,trace&order=seq.asc`);
   }
   turns(callId: string, afterSeq = 0) {
     return this.request<TurnRow[]>(`turns?call_id=eq.${encodeURIComponent(callId)}&seq=gt.${afterSeq}&select=*&order=seq.asc`);

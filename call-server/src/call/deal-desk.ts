@@ -12,6 +12,7 @@ import { hasNumbers } from "@/lib/deal/offers";
 import { computeTotals } from "@/lib/deal/pricing";
 import { changedFigures, creditDaysOf, missingFields } from "@/lib/deal/state";
 import { buildCard, type CardContext, type LiveCard } from "@/lib/deal/card";
+import { buildTrace, spokenFrom } from "./trace.js";
 import { hasFigures } from "@/lib/deal/figures";
 import type { Action as DealAction, DealRules, DealState, Extraction, Floors, GstRates, TermName, Turn as DealTurn } from "@/lib/deal/types";
 
@@ -33,7 +34,7 @@ export { digitAnswer, yesNo };
 export interface Interpreter {
   extract(input: ExtractInput): Promise<Extraction>;
   /** Which model answered the last turn, when there is a choice of models (race.ts). */
-  lastAnswer?(): { model: string; ms: number; raced: boolean } | null;
+  lastAnswer?(): { model: string; ms: number; raced: boolean; models?: string[]; proposal?: Extraction | null; retried?: boolean } | null;
 }
 
 // ---- Yes and no ----------------------------------------------------------------------
@@ -154,6 +155,8 @@ export interface TurnResult {
   outputs: Output[];
   expect: Leg | null;
   finish: boolean;
+  /** "Behind the call": what our code checked this turn (built after the fact; never changes the turn). */
+  trace?: ReturnType<typeof buildTrace>;
 }
 
 export class DealDesk {
@@ -266,11 +269,21 @@ export class DealDesk {
    * applied before; otherwise it is dropped. Turns without an id (tests, tools) are not checked.
    */
   private claim(turnId: number | undefined, signal?: AbortSignal): void {
-    signal?.throwIfAborted();
+    if (signal?.aborted) {
+      // The turn's time ran out: this late result is dropped.
+      if (turnId !== undefined) this.onStale?.(turnId);
+      signal.throwIfAborted();
+    }
     if (turnId === undefined) return;
-    if (turnId !== this.latestTurn || this.applied.has(turnId)) throw new StaleTurnError(turnId);
+    if (turnId !== this.latestTurn || this.applied.has(turnId)) {
+      this.onStale?.(turnId);
+      throw new StaleTurnError(turnId);
+    }
     this.applied.add(turnId);
   }
+
+  /** Told about each dropped result, for "Behind the call". Must not throw. */
+  onStale?: (turnId: number) => void;
 
   async handle(speaker: Leg, text: string, digit?: string, signal?: AbortSignal, early?: Promise<EarlySpeech>, turnId?: number): Promise<TurnResult> {
     if (turnId !== undefined) this.latestTurn = Math.max(this.latestTurn, turnId);
@@ -285,7 +298,7 @@ export class DealDesk {
         this.note(speaker, text || digit!, null, null);
         return { outputs: [{ leg: speaker, phrase: "repeat" }], expect: speaker, finish: false };
       }
-      return this.apply(speaker, extraction);
+      return this.apply(speaker, extraction, null, turnId, text || digit);
     }
     if (!text && !digit) return this.unclear(speaker);
     // Anything other than a yes or no replaces the turn that was being checked.
@@ -294,7 +307,7 @@ export class DealDesk {
     // A bare yes or no (or 1 / 2) answers the read-back without the interpreter.
     if (answer && this.deal.phase === "awaiting_confirmation") {
       this.claim(turnId, signal);
-      return this.apply(speaker, answerExtraction(answer, text || digit!, this.languages[listener]));
+      return this.apply(speaker, answerExtraction(answer, text || digit!, this.languages[listener]), null, turnId, text || digit);
     }
     // A key with nothing to answer is ignored.
     if (!text) return { outputs: [], expect: null, finish: false };
@@ -306,7 +319,11 @@ export class DealDesk {
       to: this.languages[listener],
       context: dealContext(this.deal, speaker, this.lastQuestion[speaker]),
     });
-    signal?.throwIfAborted();
+    if (signal?.aborted) {
+      // The answer came after the turn's time ran out: dropped, and counted for "Behind the call".
+      if (turnId !== undefined) this.onStale?.(turnId);
+      signal.throwIfAborted();
+    }
     // The fast path's speech must be finished (or abandoned) before the engine's outputs are known.
     const spoken = early ? await early : null;
     // A late answer (the turn timed out, or a newer one began) must not change the deal.
@@ -316,11 +333,12 @@ export class DealDesk {
       this.note(speaker, text, null, null);
       return { outputs: [{ leg: speaker, text: numberCheckText(extraction, this.languages[speaker]) }], expect: speaker, finish: false };
     }
-    return this.apply(speaker, extraction, spoken);
+    return this.apply(speaker, extraction, spoken, turnId, text);
   }
 
-  private apply(speaker: Leg, extraction: Extraction, early: EarlySpeech | null = null): TurnResult {
+  private apply(speaker: Leg, extraction: Extraction, early: EarlySpeech | null = null, turnId?: number, transcript?: string): TurnResult {
     const turn: DealTurn = { id: `t${++this.turnNo}`, party: speaker, at: Date.now(), extraction };
+    const dealBefore = this.deal;
     const wasReadingBack = this.deal.phase === "awaiting_confirmation";
     const before = this.deal.phase;
     let { state, actions } = processTurn(this.deal, turn);
@@ -349,8 +367,24 @@ export class DealDesk {
       ...(early?.text ? [early.text] : []),
       ...outputs.filter((o) => o.leg === other(speaker) && "text" in o && !o.private).map((o) => ("text" in o ? o.text : "")),
     ];
+    const seq = this.record.length + 1;
     this.note(speaker, extraction.transcript_clean || "", heard.length ? heard.join(" ") : null, heard.length ? this.languages[other(speaker)] : null);
     for (const o of outputs) if (o.private && "text" in o) this.noteSeller(o.text);
+    // Built after everything is decided, and guarded: a trace can never break a turn.
+    let trace: TurnResult["trace"];
+    try {
+      const proposal = this.interpreter.lastAnswer?.()?.proposal ?? null;
+      trace = buildTrace({
+        turnId: turnId ?? 0, seq, speaker, language: this.languages[speaker], transcript: transcript || extraction.transcript_clean || "",
+        before: dealBefore, after: state, actions, extraction, proposal,
+        spoken: [
+          ...(early?.text ? [{ leg: listener, text: early.text, source: "ai" as const }] : []),
+          ...spokenFrom(said, (acts) => outputsFor(state, acts, this.languages)),
+        ],
+      });
+    } catch {
+      trace = undefined;
+    }
 
     const confirmed = actions.some((a) => a.type === "deal_confirmed");
     if (confirmed) outputs.push({ leg: "seller", phrase: "goodbye" }, { leg: "buyer", phrase: "goodbye" });
@@ -358,7 +392,7 @@ export class DealDesk {
     const asked = actions.filter((a) => a.type.startsWith("ask_")).map((a) => a.to);
     const expect = state.phase === "awaiting_confirmation" ? null : asked.length === 1 ? asked[0] : null;
     const repeated = actions.some((a) => a.type === "didnt_catch" && a.repeated);
-    return this.withKeypadHint(speaker, { outputs, expect, finish: confirmed }, repeated);
+    return this.withKeypadHint(speaker, { outputs, expect, finish: confirmed, ...(trace ? { trace } : {}) }, repeated);
   }
 
   private note(speaker: Leg, original: string, translated: string | null, translatedLang: LanguageCode | null) {

@@ -6,6 +6,7 @@ import { silentLog } from "../log.js";
 import type { Leg, LegRef, TelephonyAdapter } from "../telephony.js";
 import { outputsFor, yesNo, type Interpreter } from "./deal-desk.js";
 import { CallSession, type LiveView, type Person } from "./session.js";
+import type { TurnTrace } from "@/lib/finale/trace";
 import type { Listener, Speech, Voice } from "./speech.js";
 
 const SELLER: Person = { name: "Soumya", phone: "+919800000001", language: "hi-IN" };
@@ -724,5 +725,95 @@ describe("an unmatched product on a call (13 Dec)", () => {
     await tick(20);
     expect(session.live().card.items[0]).toMatchObject({ label: "E6013 2.5 mm", unmatched: false });
     expect(session.pickBySeller(lineId, { keep: true })).toBe("NOT_UNMATCHED");
+  });
+});
+
+describe("Behind the call: a trace for every turn (13 Dec)", () => {
+  function traced(opts: { interpreter?: Interpreter; fast?: (text: string) => string[]; hookThrows?: boolean; timeoutMs?: number } = {}) {
+    const traces: TurnTrace[] = [];
+    const phone = new FakePhone();
+    const speech = new FakeSpeech();
+    const session = new CallSession("s1", SELLER, BUYER, {
+      phone, speech, interpreter: opts.interpreter ?? new ScriptedInterpreter({ ...DEAL, "नमस्ते, कैसे हैं आप?": { intent: "greeting" } }),
+      log: silentLog, interpretTimeoutMs: opts.timeoutMs ?? 200, markGraceMs: 30,
+      ...(opts.fast ? { fastTranslate: async (input, onText) => { for (const chunk of opts.fast!(input.text)) onText(chunk); } } : {}),
+      hooks: { trace: (t) => { if (opts.hookThrows) throw new Error("boom"); traces.push(t); } },
+    });
+    phone.session = session;
+    return { env: { phone, speech, session }, traces };
+  }
+  const latest = (traces: TurnTrace[], turnId?: number) => [...traces].reverse().find((t) => turnId === undefined || t.turnId === turnId)!;
+
+  it("a full-path turn: the figures are checked against the words, and the AI's translation is marked as such", async () => {
+    const { env, traces } = traced();
+    await connect(env);
+    await say(env, "buyer", "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    await tick(20);
+    const t = latest(traces);
+    expect(t).toMatchObject({ speaker: "buyer", language: "bn-IN", interpreter: { path: "full", staleDropped: 0 }, overrode: false });
+    expect(t.heard.text).toBe("৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    expect(t.checks).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "numbers", status: "ok" }), expect.objectContaining({ kind: "product", status: "ok" })]));
+    expect(t.spoken).toEqual([{ leg: "seller", text: "[hi-IN] ৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।", source: "ai" }]);
+    expect(t.accepted).toEqual([expect.objectContaining({ what: "E6013 2.5 mm quantity" })]);
+    expect(t.seq).not.toBeNull();
+  });
+
+  it("a held turn shows our code stepping in: the unit was asked, the figure held back", async () => {
+    const { env, traces } = traced();
+    await connect(env);
+    await say(env, "buyer", "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    await say(env, "seller", "रेट चौदह सौ अस्सी।");
+    await tick(20);
+    const t = latest(traces);
+    expect(t.overrode).toBe(true);
+    expect(t.checks).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "unit", status: "warn" }), expect.objectContaining({ kind: "held", status: "warn" })]));
+    expect(t.spoken.every((s) => s.leg === "seller" && s.source === "template")).toBe(true);
+  });
+
+  it("a fast-path turn is traced as such, its speech marked as the AI's translation", async () => {
+    const { env, traces } = traced({ fast: () => ["নমস্কার, কেমন আছেন?"], interpreter: new (class extends ScriptedInterpreter {
+      async extract(input: ExtractInput) { await tick(30); return super.extract(input); }
+    })({ "नमस्ते, कैसे हैं आप?": { intent: "greeting" } }) });
+    await connect(env);
+    env.speech.listeners[SELLER.language].onFinal("नमस्ते, कैसे हैं आप?");
+    await tick(80);
+    const t = latest(traces);
+    expect(t.interpreter.path).toBe("fast");
+    expect(t.spoken[0]).toEqual({ leg: "buyer", text: "নমস্কার, কেমন আছেন?", source: "ai" });
+  });
+
+  it("a late result for a timed-out turn shows as dropped, and never changes the deal", async () => {
+    const slow: Interpreter = { extract: (input) => new Promise((resolve) => setTimeout(() => resolve(extraction({ transcript_clean: input.text, translation: "x", ...DEAL["৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।"] })), 80)) };
+    const { env, traces } = traced({ interpreter: slow, timeoutMs: 30 });
+    await connect(env);
+    env.speech.listeners[BUYER.language].onFinal("৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    await tick(150);
+    const t = latest(traces);
+    expect(t.interpreter).toMatchObject({ path: "none", staleDropped: 1, failed: expect.stringMatching(/repeat/) });
+    expect(env.session.desk.deal.lines).toEqual([]);
+  });
+
+  it("below the floor is in the seller's trace only, marked private; the buyer never hears it", async () => {
+    const { env, traces } = traced();
+    await connect(env);
+    await say(env, "buyer", "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    await say(env, "seller", "रेट चौदह सौ अस्सी।");
+    await say(env, "seller", "प्रति बॉक्स।");
+    const heard = await say(env, "buyer", "চোদ্দশো টাকা বাক্স, তিরিশ দিনের ক্রেডিট।");
+    await tick(20);
+    const t = latest(traces);
+    const floor = t.checks.find((c) => c.kind === "floor");
+    expect(floor).toMatchObject({ status: "warn", private: true });
+    expect(t.spoken.filter((s) => s.private).every((s) => s.leg === "seller")).toBe(true);
+    for (const sign of FLOOR_SIGNS) expect(heard.buyer.join(" ")).not.toMatch(sign);
+  });
+
+  it("a failing trace hook never breaks a turn", async () => {
+    const { env } = traced({ hookThrows: true });
+    await connect(env);
+    const heard = await say(env, "buyer", "৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    await tick(20);
+    expect(heard.seller.at(-1)).toBe("[hi-IN] ৬০১৩, ২.৫ মিমি, পঞ্চাশ বাক্স লাগবে।");
+    expect(env.session.state.phase).toBe("listening");
   });
 });
